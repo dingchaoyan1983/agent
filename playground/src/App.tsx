@@ -50,6 +50,8 @@ export function App() {
   const sessionsCursorRef = useRef<string | null>(null);
   const removing = useRef(false);
   const refreshTimer = useRef<number | undefined>(undefined);
+  const followingRef = useRef(true);
+  const transcript = useRef<HTMLElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -106,6 +108,16 @@ export function App() {
   }, [sessions, sessionsCursor]);
 
   useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
+
+  useEffect(() => {
+    const section = transcript.current;
+    if (!section) return;
+    const observer = new MutationObserver(() => {
+      if (followingRef.current) section.scrollTop = section.scrollHeight;
+    });
+    observer.observe(section, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
+  }, [ready]);
 
   const login = async (e: FormEvent) => {
     e.preventDefault();
@@ -261,10 +273,11 @@ export function App() {
     setError(null);
     setBusy(true);
     setFollowing(true);
+    followingRef.current = true;
     setMessages((m) => [
       ...m,
       { role: "user", text },
-      { role: "agent", reply: { parts: [], status: "streaming", forms: [] } },
+      { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
     ]);
     try {
       await sendMessage(sessionId, text, controller.signal, (event) =>
@@ -305,13 +318,17 @@ export function App() {
   }
 
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
+  const lastAgent = visible.map((m) => m.role).lastIndexOf("agent");
   const stranded = !busy && needsInterrupt(messages);
 
   const onScroll = (el: HTMLElement) => {
-    setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX);
+    const follow = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+    followingRef.current = follow;
+    setFollowing(follow);
   };
 
   const jumpToLatest = () => {
+    followingRef.current = true;
     setFollowing(true);
     bottom.current?.scrollIntoView({ block: "end" });
   };
@@ -334,7 +351,7 @@ export function App() {
           新建会话
         </button>
       </header>
-      <section className="transcript" onScroll={(e) => onScroll(e.currentTarget)}>
+      <section className="transcript" ref={transcript} onScroll={(e) => onScroll(e.currentTarget)}>
         {older && (
           <button onClick={loadEarlier} disabled={busy}>
             加载更早的消息
@@ -347,7 +364,11 @@ export function App() {
             </div>
           ) : (
             <div key={i} className="agent">
-              <ReplyBody parts={m.reply.parts} />
+              <ReplyBody
+                parts={m.reply.parts}
+                live={m.reply.live === true && i === lastAgent}
+                interrupted={m.reply.status === "interrupted"}
+              />
               {STATUS_LABEL[m.reply.status] && <em>（{STATUS_LABEL[m.reply.status]}）</em>}
               {m.reply.forms.map((f) => (
                 <FormCard key={f.id} form={f} sessionId={sessionId ?? ""} onDone={removeForm} onError={showError} />

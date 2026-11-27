@@ -13,7 +13,7 @@ export type ToolPart = {
   error?: string;
 };
 export type Part = { kind: "text" | "reasoning"; key: string; text: string } | ToolPart;
-export type Reply = { parts: Part[]; status: ReplyStatus; forms: PendingForm[] };
+export type Reply = { parts: Part[]; status: ReplyStatus; forms: PendingForm[]; live?: boolean };
 export type Message = { role: "user"; text: string } | { role: "agent"; reply: Reply };
 export type Block = { kind: "text"; text: string } | { kind: "work"; parts: Part[] };
 
