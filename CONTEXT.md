@@ -13,7 +13,7 @@ _避免_：机器人、assistant
 _避免_：runtime、SDK（SDK 是 Host 的一个实现，不是概念本身）
 
 **Workspace**：
-某个用户专属的工作目录，Agent 在其中运行。保存该用户的 MCP 配置与 Skill。
+某个用户专属的工作目录，Agent 在其中运行。保存该用户可见的 MCP 配置与 Skill 的同步结果。
 _避免_：location、租户、用户目录
 
 **Session**：
@@ -36,12 +36,16 @@ _避免_：question（那是创建 Form 的工具名）、popup
 已创建、尚未被回答或取消的 Form。只在所属 Run 存续期间有效。
 
 **Skill**：
-Agent 可按需加载的一组指令包，由 `SKILL.md` 描述。
+Agent 可按需加载的一组指令包，由 `SKILL.md` 描述。分**全局 Skill**（所有用户可见，随网关部署）与**个人 Skill**（用户自己添加，仅其 Workspace 可见）；同名时个人优先。
 _避免_：插件、prompt 模板
 
 **MCP Server**：
-管理员登记的外部工具服务。用户不能自行添加。
+Agent 可使用其工具的外部服务。分**全局 MCP Server**（管理员登记，所有用户可见）与**个人 MCP Server**（用户自己添加，仅其 Workspace 可见）；同名时个人优先。个人 MCP Server 只能是远程服务。
 _避免_：连接器、插件
+
+**同步**：
+把某用户可见的 MCP Server 与 Skill（全局叠加个人）按库中记录生成到其 Workspace，使其对该用户的下一次 Run 生效。
+_避免_：刷新、热更新、provision（那是首次创建 Workspace）
 
 **Credential**：
 网关为某个用户与某个 MCP Server 持有的 OAuth 授权结果。

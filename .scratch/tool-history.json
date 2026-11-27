@@ -1,0 +1,204 @@
+{
+  "data": [
+    {
+      "id": "msg_21d63986d001uyuHABtGqFe3G4",
+      "time": {
+        "created": 1795789397436
+      },
+      "text": "请写入 b.txt，然后把 a.txt 里的 hello 改成 bye",
+      "type": "user"
+    },
+    {
+      "id": "msg_21d639e51001xB369Z1xt9urga",
+      "time": {
+        "created": 1795789397609,
+        "firstToken": 1795789397688,
+        "streamed": 1795789397747,
+        "completed": 1795789397788
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-v4.1-flash-1017",
+        "providerID": "dmxapi",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "需要先处理文件。",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795789397696,
+            "completed": 1795789397730
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_0",
+          "name": "write",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\daneding\\AppData\\Local\\Temp\\bv-probe-Wzokfn\\b.txt",
+              "content": "created by probe\n"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Created file successfully: b.txt"
+              }
+            ],
+            "metadata": {
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795789397705,
+            "ran": 1795789397743,
+            "completed": 1795789397782
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1,
+        "output": 1,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21d639f3b001juauA7YowcoNIF",
+      "time": {
+        "created": 1795789397832,
+        "firstToken": 1795789397858,
+        "streamed": 1795789397873,
+        "completed": 1795789397900
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-v4.1-flash-1017",
+        "providerID": "dmxapi",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "reasoning",
+          "text": "需要先处理文件。",
+          "native": {
+            "reasoningField": "reasoning_content"
+          },
+          "time": {
+            "created": 1795789397860,
+            "completed": 1795789397866
+          }
+        },
+        {
+          "type": "tool",
+          "id": "call_1",
+          "name": "edit",
+          "executed": false,
+          "state": {
+            "status": "completed",
+            "input": {
+              "path": "C:\\Users\\daneding\\AppData\\Local\\Temp\\bv-probe-Wzokfn\\a.txt",
+              "oldString": "hello",
+              "newString": "bye"
+            },
+            "content": [
+              {
+                "type": "text",
+                "text": "Edited a.txt (1 replacement)"
+              }
+            ],
+            "metadata": {
+              "files": [
+                {
+                  "file": "a.txt",
+                  "patch": "Index: a.txt\n===================================================================\n--- a.txt\n+++ a.txt\n@@ -1,1 +1,1 @@\n-hello world\n+bye world\n",
+                  "status": "modified",
+                  "additions": 1,
+                  "deletions": 1
+                }
+              ],
+              "truncated": false
+            }
+          },
+          "time": {
+            "created": 1795789397863,
+            "ran": 1795789397870,
+            "completed": 1795789397897
+          }
+        }
+      ],
+      "finish": "tool-calls",
+      "rawFinish": "tool_calls",
+      "cost": 0,
+      "tokens": {
+        "input": 1,
+        "output": 1,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21d639fa50014Hd9pnoziL1pVI",
+      "time": {
+        "created": 1795789397935,
+        "firstToken": 1795789397948,
+        "streamed": 1795789397956,
+        "completed": 1795789397958
+      },
+      "type": "assistant",
+      "agent": "build",
+      "model": {
+        "id": "deepseek-v4.1-flash-1017",
+        "providerID": "dmxapi",
+        "variant": "default"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "完成"
+        }
+      ],
+      "finish": "stop",
+      "rawFinish": "stop",
+      "cost": 0,
+      "tokens": {
+        "input": 1,
+        "output": 1,
+        "reasoning": 0,
+        "cache": {
+          "read": 0,
+          "write": 0
+        }
+      }
+    },
+    {
+      "id": "msg_21d639fcd001RINClsYRBKDZ7j",
+      "time": {
+        "created": 1795789397965
+      },
+      "type": "idle",
+      "outcome": "succeeded"
+    }
+  ],
+  "cursor": {
+    "previous": "eyJpZCI6Im1zZ18yMWQ2Mzk4NmQwMDF1eXVIQUJ0R3FGZTNHNCIsIm9yZGVyIjoiYXNjIiwiZGlyZWN0aW9uIjoicHJldmlvdXMifQ",
+    "next": "eyJpZCI6Im1zZ18yMWQ2MzlmY2QwMDFSSU5DbHNZUkJLRFo3aiIsIm9yZGVyIjoiYXNjIiwiZGlyZWN0aW9uIjoibmV4dCJ9"
+  }
+}
