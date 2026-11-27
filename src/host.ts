@@ -44,6 +44,20 @@ async function isolate(home: string, providers: Record<string, unknown>) {
 
 export type HostEvent = { type: string; data?: any };
 export type McpOutcome = "connected" | "needs-auth" | "unavailable";
+export type MessagePage = { data: unknown[]; cursor: { previous?: string; next?: string } };
+export type MessageType =
+  | "agent-switched"
+  | "assistant"
+  | "compaction"
+  | "idle"
+  | "location-switched"
+  | "model-switched"
+  | "shell"
+  | "skill"
+  | "synthetic"
+  | "system"
+  | "user";
+export type MessageQuery = { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: MessageType };
 
 export type Host = {
   events(signal: AbortSignal): AsyncIterable<HostEvent>;
@@ -55,6 +69,9 @@ export type Host = {
   forms: {
     reply(input: { sessionId: string; formId: string; answer: Record<string, unknown> }): Promise<void>;
     cancel(input: { sessionId: string; formId: string; message?: string }): Promise<void>;
+  };
+  messages: {
+    list(input: { sessionId: string } & MessageQuery): Promise<MessagePage>;
   };
   mcp: { connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome> };
   close(): Promise<void>;
@@ -91,6 +108,17 @@ export function adaptSdk(sdk: Sdk): Host {
       async cancel({ sessionId, formId, message }) {
         await form().cancel({ sessionID: sessionId, formID: formId, message });
       },
+    },
+
+    messages: {
+      list: ({ sessionId, ...query }) =>
+        sdk.message.list({
+          sessionID: sessionId,
+          limit: query.limit,
+          order: query.order,
+          cursor: query.cursor,
+          type: query.type,
+        }) as Promise<MessagePage>,
     },
 
     mcp: {

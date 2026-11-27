@@ -83,3 +83,25 @@ export async function cancelForm(sessionId: string, formId: string): Promise<voi
   });
   if (!res.ok) throw await formError(res);
 }
+
+export type HistoryPage = { data: unknown[]; cursor: { previous?: string; next?: string } };
+
+export async function history(
+  sessionId: string,
+  query: { cursor?: string; limit?: number; order?: "asc" | "desc" } = {},
+): Promise<HistoryPage> {
+  const params = new URLSearchParams();
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.order) params.set("order", query.order);
+  const suffix = params.size ? `?${params}` : "";
+  const res = await fetch(`/sessions/${sessionId}/messages${suffix}`);
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
+
+export async function interrupt(sessionId: string): Promise<void> {
+  const res = await fetch(`/sessions/${sessionId}/interrupt`, { method: "POST" });
+  if (res.status === 404) return;
+  if (!res.ok) throw await httpError(res);
+}

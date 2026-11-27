@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, HttpError, readEvents, replyForm } from "./api.ts";
+import { cancelForm, history, HttpError, interrupt, readEvents, replyForm } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,5 +58,53 @@ describe("cancelForm", () => {
 
     await cancelForm("ses_1", "frm_1");
     expect(calls).toEqual(["/sessions/ses_1/forms/frm_1/cancel"]);
+  });
+});
+
+describe("history", () => {
+  it("requests the newest page and returns it unchanged", async () => {
+    const calls: string[] = [];
+    const page = { data: [{ type: "user", text: "hi" }], cursor: { previous: "p1" } };
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return Response.json(page);
+    });
+
+    expect(await history("ses_1", { limit: 200, order: "desc" })).toEqual(page);
+    expect(calls).toEqual(["/sessions/ses_1/messages?limit=200&order=desc"]);
+  });
+
+  it("passes the cursor for older pages", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return Response.json({ data: [], cursor: {} });
+    });
+
+    await history("ses_1", { cursor: "p1" });
+    expect(calls).toEqual(["/sessions/ses_1/messages?cursor=p1"]);
+  });
+
+  it("surfaces the gateway error text", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "not found" }, { status: 404 }));
+    await expect(history("ses_x")).rejects.toThrow("会话不存在，请新建会话");
+  });
+});
+
+describe("interrupt", () => {
+  it("posts to the interrupt endpoint", async () => {
+    const calls: { url: string; method?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ url, method: init.method });
+      return new Response(null, { status: 204 });
+    });
+
+    await interrupt("ses_1");
+    expect(calls).toEqual([{ url: "/sessions/ses_1/interrupt", method: "POST" }]);
+  });
+
+  it("treats a missing session as already stopped", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "not found" }, { status: 404 }));
+    await expect(interrupt("ses_x")).resolves.toBeUndefined();
   });
 });

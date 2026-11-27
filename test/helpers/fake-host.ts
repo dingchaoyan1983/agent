@@ -5,6 +5,7 @@ import type { Host, HostEvent, McpOutcome } from "../../src/host.ts";
 export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
   failForms?: boolean;
+  messages?: unknown[];
 };
 
 export function createFakeHost(options: FakeHostOptions = {}) {
@@ -15,6 +16,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     replies: [] as unknown[],
     cancels: [] as unknown[],
     connects: [] as unknown[],
+    messageQueries: [] as unknown[],
   };
   const queue: HostEvent[] = [];
   let ended = false;
@@ -70,6 +72,12 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       connect: async (input) => {
         log.connects.push(input);
         return options.mcp?.[input.server] ?? "connected";
+      },
+    },
+    messages: {
+      list: async (input) => {
+        log.messageQueries.push(input);
+        return { data: options.messages ?? [], cursor: {} };
       },
     },
     close: async () => {},

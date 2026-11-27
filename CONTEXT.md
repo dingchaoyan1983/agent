@@ -24,6 +24,10 @@ _避免_：chat、线程
 一个 Session 里，由一条用户消息触发、到终止事件为止的整个过程。
 _避免_：turn、execution
 
+**消息**：
+Session 内的一条记录，包括用户消息、Agent 回复、Run 结束标记以及工具调用等。用户看到的历史即某 Session 的消息列表。
+_避免_：event、log
+
 **Form**：
 Agent 在 Run 中向用户发起、需要用户回答才能继续的一组问题。
 _避免_：question（那是创建 Form 的工具名）、popup

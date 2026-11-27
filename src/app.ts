@@ -37,6 +37,12 @@ export function createApp(deps: {
   sessions: {
     create(userId: string): Promise<string>;
     send(userId: string, sessionId: string, text: string, signal: AbortSignal): Promise<SendResult>;
+    history(
+      userId: string,
+      sessionId: string,
+      query: { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: string },
+    ): Promise<{ kind: "not-found" } | { kind: "ok"; page: unknown }>;
+    interrupt(userId: string, sessionId: string): Promise<{ kind: "not-found" } | { kind: "interrupted" }>;
   };
   forms: Pick<Forms, "reply" | "cancel">;
 }) {
@@ -124,6 +130,34 @@ export function createApp(deps: {
       return;
     }
     respondForm(ctx, await deps.forms.cancel(ctx.state.userId, ctx.params.id, ctx.params.formId, parsed.data.message));
+  });
+
+  router.get("/sessions/:id/messages", auth, async (ctx) => {
+    const limit = Number(ctx.query.limit);
+    const order = ctx.query.order === "asc" || ctx.query.order === "desc" ? ctx.query.order : undefined;
+    const type = typeof ctx.query.type === "string" ? ctx.query.type : undefined;
+    const result = await deps.sessions.history(ctx.state.userId, ctx.params.id, {
+      limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : undefined,
+      order,
+      cursor: typeof ctx.query.cursor === "string" ? ctx.query.cursor : undefined,
+      type,
+    });
+    if (result.kind === "not-found") {
+      ctx.status = 404;
+      ctx.body = { error: "not found" };
+      return;
+    }
+    ctx.body = result.page;
+  });
+
+  router.post("/sessions/:id/interrupt", auth, async (ctx) => {
+    const result = await deps.sessions.interrupt(ctx.state.userId, ctx.params.id);
+    if (result.kind === "not-found") {
+      ctx.status = 404;
+      ctx.body = { error: "not found" };
+      return;
+    }
+    ctx.status = 204;
   });
 
   app.use(bodyParser());

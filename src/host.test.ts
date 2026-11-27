@@ -14,6 +14,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
     add: [] as any[],
     connect: [] as any[],
     list: [] as any[],
+    messages: [] as any[],
     close: 0,
   };
   const status: Status = o.status === undefined ? { status: "connected" } : o.status;
@@ -63,6 +64,12 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
         return { data: status ? [{ name: "s", status }] : [] };
       },
     },
+    message: {
+      list: async (input: any) => {
+        calls.messages.push(input);
+        return messagePage;
+      },
+    },
     close: async () => {
       calls.close += 1;
     },
@@ -72,6 +79,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
 
 const connectInput = { directory: "/ws/alice", server: "s", url: "http://s.local/mcp", token: "tok" };
 const location = { directory: "/ws/alice" };
+const messagePage = { data: [{ type: "user" }], cursor: { previous: "p1" } };
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -154,5 +162,17 @@ describe("adaptSdk", () => {
     const { calls, host } = stub();
     await host.close();
     expect(calls.close).toBe(1);
+  });
+
+  it("forwards a message query to the SDK and returns its page unchanged", async () => {
+    const { calls, host } = stub();
+    expect(await host.messages.list({ sessionId: "ses_1", limit: 200, order: "desc" })).toBe(messagePage);
+    expect(calls.messages).toEqual([{ sessionID: "ses_1", limit: 200, order: "desc", cursor: undefined, type: undefined }]);
+  });
+
+  it("passes a pagination cursor through", async () => {
+    const { calls, host } = stub();
+    await host.messages.list({ sessionId: "ses_1", cursor: "p1" });
+    expect(calls.messages).toEqual([{ sessionID: "ses_1", limit: undefined, order: undefined, cursor: "p1", type: undefined }]);
   });
 });

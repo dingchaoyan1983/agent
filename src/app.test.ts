@@ -13,6 +13,8 @@ const sessionsStub = (over: Record<string, unknown> = {}) => ({
       body: Readable.from(["data: {}\n\n"]) as any,
     },
   }),
+  history: async () => ({ kind: "ok", page: { data: [{ type: "user", text: "hi" }], cursor: {} } }),
+  interrupt: async () => ({ kind: "interrupted" }),
   ...over,
 });
 
@@ -178,6 +180,68 @@ describe("routes", () => {
       const res = await postJson(base, "/sessions/ses_1/forms/frm_1/cancel", { message: "不需要了" });
       expect(res.status).toBe(204);
       expect(calls).toEqual([["alice", "ses_1", "frm_1", "不需要了"]]);
+    });
+  });
+
+  it("returns the message page for the session owner", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_1/messages?limit=200&order=desc`, {
+        headers: { cookie: "admin-token=good" },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ data: [{ type: "user", text: "hi" }], cursor: {} });
+    });
+  });
+
+  it("passes the parsed query to the sessions module", async () => {
+    const calls: unknown[][] = [];
+    const sessions = sessionsStub({ history: async (...args: unknown[]) => (calls.push(args), { kind: "not-found" }) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      await fetch(`${base}/sessions/ses_1/messages?limit=20&order=asc&cursor=p2`, {
+        headers: { cookie: "admin-token=good" },
+      });
+      await fetch(`${base}/sessions/ses_1/messages?limit=abc`, { headers: { cookie: "admin-token=good" } });
+      await fetch(`${base}/sessions/ses_1/messages?limit=500&type=user`, { headers: { cookie: "admin-token=good" } });
+      expect(calls).toEqual([
+        ["alice", "ses_1", { limit: 20, order: "asc", cursor: "p2", type: undefined }],
+        ["alice", "ses_1", { limit: undefined, order: undefined, cursor: undefined, type: undefined }],
+        ["alice", "ses_1", { limit: 200, order: undefined, cursor: undefined, type: "user" }],
+      ]);
+    });
+  });
+
+  it("maps a missing session to 404", async () => {
+    const sessions = sessionsStub({ history: async () => ({ kind: "not-found" }) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_x/messages`, { headers: { cookie: "admin-token=good" } });
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "not found" });
+    });
+  });
+
+  it("interrupts the session and returns 204", async () => {
+    const calls: unknown[] = [];
+    const sessions = sessionsStub({
+      interrupt: async (...args: unknown[]) => (calls.push(args), { kind: "interrupted" }),
+    });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_1/interrupt`, {
+        method: "POST",
+        headers: { cookie: "admin-token=good" },
+      });
+      expect(res.status).toBe(204);
+      expect(calls).toEqual([["alice", "ses_1"]]);
+    });
+  });
+
+  it("maps interrupting a missing session to 404", async () => {
+    const sessions = sessionsStub({ interrupt: async () => ({ kind: "not-found" }) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_x/interrupt`, {
+        method: "POST",
+        headers: { cookie: "admin-token=good" },
+      });
+      expect(res.status).toBe(404);
     });
   });
 });

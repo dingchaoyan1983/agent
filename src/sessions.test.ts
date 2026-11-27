@@ -253,3 +253,35 @@ describe("send", () => {
     await collect(sseOf(await send(sessions)).body);
   });
 });
+
+describe("history", () => {
+  it("returns the page for the owner and forwards the query", async () => {
+    const page = [{ type: "user", text: "hi" }];
+    const fake = createFakeHost({ messages: page });
+    const sessions = makeSessions(fake);
+    expect(await sessions.history("alice", "ses_1", { limit: 200, order: "desc" })).toEqual({
+      kind: "ok",
+      page: { data: page, cursor: {} },
+    });
+    expect(fake.log.messageQueries).toEqual([{ sessionId: "ses_1", limit: 200, order: "desc" }]);
+  });
+
+  it("rejects another user's session without querying the host", async () => {
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake, { store: { sessionOwner: () => "bob" } });
+    expect(await sessions.history("alice", "ses_1", {})).toEqual({ kind: "not-found" });
+    expect(fake.log.messageQueries).toEqual([]);
+  });
+});
+
+describe("interrupt", () => {
+  it("interrupts the owner's session and rejects other users", async () => {
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake);
+    expect(await sessions.interrupt("alice", "ses_1")).toEqual({ kind: "interrupted" });
+    expect(fake.log.interrupts).toEqual(["ses_1"]);
+    const other = makeSessions(fake, { store: { sessionOwner: () => "bob" } });
+    expect(await other.interrupt("alice", "ses_1")).toEqual({ kind: "not-found" });
+    expect(fake.log.interrupts).toEqual(["ses_1"]);
+  });
+});

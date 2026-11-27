@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createSession, HttpError, provisionWorkspace, sendMessage, setAdminToken } from "./api.ts";
+import { createSession, history, HttpError, interrupt, provisionWorkspace, sendMessage, setAdminToken } from "./api.ts";
 import { FormCard } from "./FormCard.tsx";
 import { applyEvent, finishReply, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
+import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
+// shortcut: one key per browser; a second user on the same browser overwrites it and falls back to a new Session.
+const SESSION_KEY = "bv-agent.playground.session";
+const PAGE = 200;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -15,7 +19,11 @@ export function App() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [older, setOlder] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const raw = useRef<unknown[]>([]);
+  const sessionRef = useRef<string | null>(null);
+  const loadingOlder = useRef(false);
 
   const showError = (err: unknown) => {
     setError(errorText(err));
@@ -25,11 +33,34 @@ export function App() {
     }
   };
 
+  const remember = (id: string) => {
+    sessionRef.current = id;
+    setSessionId(id);
+    localStorage.setItem(SESSION_KEY, id);
+  };
+
   const bootstrap = async () => {
     try {
       await provisionWorkspace();
-      setSessionId(await createSession());
+      const saved = localStorage.getItem(SESSION_KEY);
+      if (saved) {
+        try {
+          const page = await history(saved, { limit: PAGE, order: "desc" });
+          remember(saved);
+          raw.current = page.data;
+          setMessages(toMessages(raw.current, true));
+          setOlder(page.data.length === PAGE ? page.cursor.previous ?? null : null);
+          setReady(true);
+          return;
+        } catch (err) {
+          if (!(err instanceof HttpError && err.status === 404)) throw err;
+          localStorage.removeItem(SESSION_KEY);
+        }
+      }
+      remember(await createSession());
+      raw.current = [];
       setMessages([]);
+      setOlder(null);
       setReady(true);
     } catch (err) {
       showError(err);
@@ -50,8 +81,44 @@ export function App() {
   const newSession = async () => {
     setError(null);
     try {
-      setSessionId(await createSession());
+      remember(await createSession());
+      raw.current = [];
       setMessages([]);
+      setOlder(null);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const loadEarlier = async () => {
+    if (!sessionId || !older || loadingOlder.current) return;
+    const id = sessionId;
+    loadingOlder.current = true;
+    try {
+      const page = await history(id, { cursor: older, limit: PAGE, order: "desc" });
+      if (sessionRef.current !== id) return;
+      raw.current = mergeOlder(raw.current, page.data);
+      setMessages(toMessages(raw.current, true));
+      setOlder(page.data.length === PAGE ? page.cursor.previous ?? null : null);
+    } catch (err) {
+      showError(err);
+    } finally {
+      loadingOlder.current = false;
+    }
+  };
+
+  const interruptRun = async () => {
+    if (!sessionId) return;
+    try {
+      await interrupt(sessionId);
+      setMessages((m) => {
+        const closed = updateLastAgent(m, (r) => finishReply(r, "interrupted"));
+        const last = closed.at(-1);
+        return last?.role === "user"
+          ? [...closed, { role: "agent", reply: { text: "", status: "interrupted", forms: [] } }]
+          : closed;
+      });
+      setBusy(false);
     } catch (err) {
       showError(err);
     }
@@ -110,6 +177,9 @@ export function App() {
     );
   }
 
+  const visible = messages.filter((m) => m.role === "user" || m.reply.text !== "" || m.reply.forms.length > 0);
+  const stranded = !busy && needsInterrupt(messages);
+
   return (
     <main>
       <header>
@@ -119,7 +189,12 @@ export function App() {
         </button>
       </header>
       <section>
-        {messages.map((m, i) =>
+        {older && (
+          <button onClick={loadEarlier} disabled={busy}>
+            加载更早的消息
+          </button>
+        )}
+        {visible.map((m, i) =>
           m.role === "user" ? (
             <div key={i} className="user">
               {m.text}
@@ -133,6 +208,12 @@ export function App() {
               ))}
             </div>
           ),
+        )}
+        {stranded && (
+          <p className="notice">
+            该会话可能仍有未结束的 Run（例如刷新页面之前发起的），可以停止它后继续。
+            <button onClick={interruptRun}>停止生成</button>
+          </p>
         )}
       </section>
       {error && <p role="alert">{error}</p>}

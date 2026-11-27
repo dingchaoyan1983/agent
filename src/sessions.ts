@@ -1,4 +1,4 @@
-import type { Host, HostEvent } from "./host.ts";
+import type { Host, HostEvent, MessageQuery } from "./host.ts";
 import type { Store } from "./store.ts";
 import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
@@ -16,7 +16,7 @@ export type SendResult =
   | { kind: "started"; sse: Pick<ReturnType<typeof openSse>, "headers" | "body"> };
 
 export function createSessions(deps: {
-  host: Pick<Host, "events" | "sessions">;
+  host: Pick<Host, "events" | "sessions" | "messages">;
   store: Pick<Store, "sessionOwner" | "saveSession">;
   mcp: Pick<McpAccess, "prepare">;
   forms: Pick<Forms, "observe" | "clear">;
@@ -92,5 +92,17 @@ export function createSessions(deps: {
     },
 
     send,
+
+    async history(userId: string, sessionId: string, query: MessageQuery) {
+      if (deps.store.sessionOwner(sessionId) !== userId) return { kind: "not-found" as const };
+      const page = await deps.host.messages.list({ sessionId, ...query });
+      return { kind: "ok" as const, page };
+    },
+
+    async interrupt(userId: string, sessionId: string) {
+      if (deps.store.sessionOwner(sessionId) !== userId) return { kind: "not-found" as const };
+      await deps.host.sessions.interrupt(sessionId);
+      return { kind: "interrupted" as const };
+    },
   };
 }
