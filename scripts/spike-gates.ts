@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createSdk } from "../src/host.ts";
 import { providers } from "../src/providers.ts";
-import { buildWorkspaceConfig, DISABLED_TOOLS } from "../src/workspace.ts";
+import { buildWorkspaceConfig } from "../src/workspace.ts";
 import { startFakeMcp } from "../test/fixtures/fake-mcp.ts";
 
 const assert = (cond: unknown, msg: string) => {
@@ -77,10 +77,7 @@ try {
     assert(!captured.includes(leaked), `G0 prompt 期间日志未出现全局 MCP：${leaked}`);
   }
 
-  const toolReply = await ask(session.id, "请列出你当前可以调用的所有工具名称，每行一个，不要做任何其他操作。");
-  console.log("G2 模型回复（人工复核用）：\n" + toolReply);
-  const mentioned = DISABLED_TOOLS.filter((t) => new RegExp(`(^|[^a-z_])${t}($|[^a-z_])`, "i").test(toolReply));
-  assert(mentioned.length === 0, `G2 内置与高权限工具已禁用（回复中出现：${mentioned.join(",") || "无"}）`);
+  // G2 (tools visible to the model) is checked deterministically by test/tool-visibility.e2e.test.ts.
 
   await sdk.close();
   const restarted = await createSdk(options);
