@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { AddressInfo } from "node:net";
-import { createHost } from "../src/host.ts";
+import { createSdk as createHost } from "../src/host.ts";
 import { buildWorkspaceConfig } from "../src/workspace.ts";
 import { startFakeMcp } from "../test/fixtures/fake-mcp.ts";
 

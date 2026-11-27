@@ -2,67 +2,20 @@ import { describe, it, expect } from "vitest";
 import { createSessions, sessionOf, type SendResult } from "./sessions.ts";
 import { createForms, type Forms } from "./forms.ts";
 import type { McpAccess, McpResult } from "./mcp.ts";
-
-async function* events(list: unknown[]) {
-  for (const e of list) yield e;
-}
-
-const channel = () => {
-  const queue: unknown[] = [];
-  let wake: (() => void) | null = null;
-  let closed = false;
-  const push = (e: unknown) => {
-    queue.push(e);
-    wake?.();
-    wake = null;
-  };
-  const close = () => {
-    closed = true;
-    wake?.();
-    wake = null;
-  };
-  async function* iterate() {
-    for (;;) {
-      if (queue.length) {
-        yield queue.shift();
-        continue;
-      }
-      if (closed) return;
-      await new Promise<void>((r) => (wake = r));
-    }
-  }
-  return { push, close, iterate };
-};
-
-const fakeHost = (
-  subscribe: () => AsyncIterable<unknown>,
-  log: { interrupts: unknown[]; replies: unknown[]; cancels: unknown[]; prompts: unknown[] },
-) => ({
-  events: { subscribe },
-  sessions: { prompt: async (input: unknown) => void log.prompts.push(input), create: async () => ({ id: "ses_1" }) },
-  session: {
-    interrupt: async (input: unknown) => {
-      log.interrupts.push(input);
-    },
-    form: {
-      reply: async (input: unknown) => void log.replies.push(input),
-      cancel: async (input: unknown) => void log.cancels.push(input),
-    },
-  },
-});
+import { createFakeHost, type FakeHost } from "../test/helpers/fake-host.ts";
 
 const fakeStore = { saveSession: () => {}, sessionOwner: () => "alice" };
 const ready = { kind: "ready" } as const;
 
 const makeSessions = (
-  host: unknown,
+  fake: FakeHost,
   over: { store?: object; mcp?: Pick<McpAccess, "prepare">; forms?: Pick<Forms, "observe" | "clear"> } = {},
 ) =>
   createSessions({
-    host: host as any,
+    host: fake.host,
     store: { ...fakeStore, ...over.store } as any,
     mcp: over.mcp ?? { prepare: async () => ready },
-    forms: over.forms ?? createForms({ host: host as any }),
+    forms: over.forms ?? createForms({ host: fake.host }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
   });
@@ -84,12 +37,7 @@ const collect = async (body: NodeJS.ReadableStream) => {
 };
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
-const newLog = () => ({
-  interrupts: [] as unknown[],
-  replies: [] as unknown[],
-  cancels: [] as unknown[],
-  prompts: [] as unknown[],
-});
+
 const formCreated = (id = "frm_1", sessionID = "ses_1") => ({
   type: "form.created",
   data: {
@@ -104,79 +52,93 @@ const formCreated = (id = "frm_1", sessionID = "ses_1") => ({
 
 describe("sessionOf", () => {
   it("reads sessionID from data or from data.form", () => {
-    expect(sessionOf({ data: { sessionID: "a" } })).toBe("a");
-    expect(sessionOf({ data: { form: { sessionID: "b" } } })).toBe("b");
-    expect(sessionOf({ data: {} })).toBeUndefined();
+    expect(sessionOf({ type: "x", data: { sessionID: "a" } })).toBe("a");
+    expect(sessionOf({ type: "x", data: { form: { sessionID: "b" } } })).toBe("b");
+    expect(sessionOf({ type: "x", data: {} })).toBeUndefined();
+  });
+});
+
+describe("create", () => {
+  it("creates the Session in the user's Workspace and records its owner", async () => {
+    const fake = createFakeHost();
+    const saved: unknown[][] = [];
+    const sessions = makeSessions(fake, { store: { saveSession: (...args: unknown[]) => saved.push(args) } });
+    expect(await sessions.create("alice")).toBe("ses_1");
+    expect(fake.log.created).toEqual([{ directory: "/ws/alice", title: "chat", model: { providerID: "p", id: "m" } }]);
+    expect(saved).toEqual([["ses_1", "alice"]]);
   });
 });
 
 describe("run", () => {
   it("forwards only this session's events and stops at a terminal event", async () => {
-    const list = [
+    const fake = createFakeHost();
+    fake.emit(
       { type: "session.text.delta", data: { sessionID: "ses_1", delta: "a" } },
       { type: "session.text.delta", data: { sessionID: "ses_2", delta: "x" } },
       { type: "form.created", data: { form: { sessionID: "ses_1", id: "frm_1" } } },
-      { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
+      done,
       { type: "session.text.delta", data: { sessionID: "ses_1", delta: "after" } },
-    ];
-    const log = newLog();
-    const sse = await open(makeSessions(fakeHost(() => events(list), log)));
-    const out = await collect(sse.body);
+    );
+    fake.end();
+    const out = await collect((await open(makeSessions(fake))).body);
     expect(out).toContain('"delta":"a"');
     expect(out).not.toContain('"delta":"x"');
     expect(out).toContain("frm_1");
     expect(out).not.toContain('"delta":"after"');
-    expect(log.interrupts).toEqual([]);
+    expect(fake.log.interrupts).toEqual([]);
   });
 
   it("treats execution.interrupted as terminal and does not interrupt again", async () => {
-    const list = [
+    const fake = createFakeHost();
+    fake.emit(
       { type: "session.execution.interrupted", data: { sessionID: "ses_1" } },
       { type: "session.text.delta", data: { sessionID: "ses_1", delta: "after" } },
-    ];
-    const log = newLog();
-    const sse = await open(makeSessions(fakeHost(() => events(list), log)));
-    const out = await collect(sse.body);
+    );
+    fake.end();
+    const out = await collect((await open(makeSessions(fake))).body);
     expect(out).toContain("session.execution.interrupted");
     expect(out).not.toContain('"delta":"after"');
-    expect(log.interrupts).toEqual([]);
+    expect(fake.log.interrupts).toEqual([]);
   });
 
   it("interrupts the OpenCode run when the client disconnects before it ends", async () => {
-    const log = newLog();
+    const fake = createFakeHost();
     const controller = new AbortController();
     controller.abort();
-    const sse = await open(makeSessions(fakeHost(() => events([]), log)), controller.signal);
-    await collect(sse.body);
-    expect(log.interrupts).toEqual([{ sessionID: "ses_1" }]);
+    await collect((await open(makeSessions(fake), controller.signal)).body);
+    expect(fake.log.interrupts).toEqual(["ses_1"]);
+  });
+
+  it("prompts the Session with the user's text", async () => {
+    const fake = createFakeHost();
+    fake.emit(done);
+    await collect((await open(makeSessions(fake))).body);
+    expect(fake.log.prompts).toEqual([{ sessionId: "ses_1", text: "hi" }]);
   });
 });
 
 describe("Forms during a Run", () => {
   it("hands a created Form to the forms module while the Run is open", async () => {
-    const ch = channel();
-    const log = newLog();
-    const host = fakeHost(ch.iterate, log);
-    const forms = createForms({ host: host as any });
-    const sse = await open(makeSessions(host, { forms }));
-    ch.push(formCreated());
+    const fake = createFakeHost();
+    const forms = createForms({ host: fake.host });
+    const sse = await open(makeSessions(fake, { forms }));
+    fake.emit(formCreated());
     await tick();
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "ok" });
-    expect(log.replies).toEqual([{ sessionID: "ses_1", formID: "frm_1", answer: { q0: "README.md" } }]);
-    ch.push(done);
-    ch.close();
+    expect(fake.log.replies).toEqual([{ sessionId: "ses_1", formId: "frm_1", answer: { q0: "README.md" } }]);
+    fake.emit(done);
+    fake.end();
     await collect(sse.body);
   });
 
   it("clears the Run's Forms when the Run ends", async () => {
-    const ch = channel();
-    const host = fakeHost(ch.iterate, newLog());
-    const forms = createForms({ host: host as any });
-    const sse = await open(makeSessions(host, { forms }));
-    ch.push(formCreated());
+    const fake = createFakeHost();
+    const forms = createForms({ host: fake.host });
+    const sse = await open(makeSessions(fake, { forms }));
+    fake.emit(formCreated());
     await tick();
-    ch.push(done);
-    ch.close();
+    fake.emit(done);
+    fake.end();
     await collect(sse.body);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
   });
@@ -200,72 +162,76 @@ describe("send", () => {
   };
 
   it("returns not-found for a session owned by someone else, without prompting or preparing MCP", async () => {
-    const log = newLog();
+    const fake = createFakeHost();
     const { calls, mcp } = recordingMcp();
-    const sessions = makeSessions(fakeHost(() => events([]), log), { store: { sessionOwner: () => "bob" }, mcp });
+    const sessions = makeSessions(fake, { store: { sessionOwner: () => "bob" }, mcp });
     expect(await send(sessions)).toEqual({ kind: "not-found" });
-    expect(log.prompts).toEqual([]);
+    expect(fake.log.prompts).toEqual([]);
     expect(calls).toEqual([]);
   });
 
   it("returns busy while a Run is in progress, without preparing MCP again", async () => {
-    const ch = channel();
+    const fake = createFakeHost();
     const { calls, mcp } = recordingMcp();
-    const sessions = makeSessions(fakeHost(ch.iterate, newLog()), { mcp });
+    const sessions = makeSessions(fake, { mcp });
     const first = sseOf(await send(sessions));
     expect(await send(sessions)).toEqual({ kind: "busy" });
     expect(calls).toHaveLength(1);
-    ch.push(done);
-    ch.close();
+    fake.emit(done);
+    fake.end();
     await collect(first.body);
   });
 
   it("prepares MCP for the user's Workspace before starting the Run", async () => {
+    const fake = createFakeHost();
     const { calls, mcp } = recordingMcp();
-    const sessions = makeSessions(fakeHost(() => events([done]), newLog()), { mcp });
-    await collect(sseOf(await send(sessions)).body);
+    fake.emit(done);
+    await collect(sseOf(await send(makeSessions(fake, { mcp }))).body);
     expect(calls).toEqual([["alice", "/ws/alice"]]);
   });
 
   it("lets exactly one of two concurrent sends start", async () => {
-    const ch = channel();
+    const fake = createFakeHost();
     const slow = {
       prepare: async () => {
         await new Promise((r) => setTimeout(r, 20));
         return ready;
       },
     };
-    const sessions = makeSessions(fakeHost(ch.iterate, newLog()), { mcp: slow });
+    const sessions = makeSessions(fake, { mcp: slow });
     const results = await Promise.all([send(sessions), send(sessions)]);
     expect(results.map((r) => r.kind).sort()).toEqual(["busy", "started"]);
-    ch.push(done);
-    ch.close();
+    fake.emit(done);
+    fake.end();
     await collect(sseOf(results.find((r) => r.kind === "started")!).body);
   });
 
   it("returns auth-required with the servers and releases the Session", async () => {
     let result: McpResult = { kind: "auth-required", servers: ["s"] };
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(() => events([done]), log), { mcp: { prepare: async () => result } });
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake, { mcp: { prepare: async () => result } });
     expect(await send(sessions)).toEqual({ kind: "auth-required", servers: ["s"] });
-    expect(log.prompts).toEqual([]);
+    expect(fake.log.prompts).toEqual([]);
     result = ready;
+    fake.emit(done);
     await collect(sseOf(await send(sessions)).body);
   });
 
   it("returns mcp-unavailable with the servers, does not start the Run, and releases the Session", async () => {
     let result: McpResult = { kind: "unavailable", servers: ["s"] };
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(() => events([done]), log), { mcp: { prepare: async () => result } });
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake, { mcp: { prepare: async () => result } });
     expect(await send(sessions)).toEqual({ kind: "mcp-unavailable", servers: ["s"] });
-    expect(log.prompts).toEqual([]);
+    expect(fake.log.prompts).toEqual([]);
     result = ready;
+    fake.emit(done);
     await collect(sseOf(await send(sessions)).body);
   });
 
   it("releases the Session when preparing MCP throws", async () => {
     let fail = true;
-    const sessions = makeSessions(fakeHost(() => events([done]), newLog()), {
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake, {
       mcp: {
         prepare: async () => {
           if (fail) throw new Error("token endpoint down");
@@ -275,12 +241,15 @@ describe("send", () => {
     });
     await expect(send(sessions)).rejects.toThrow("token endpoint down");
     fail = false;
+    fake.emit(done);
     await collect(sseOf(await send(sessions)).body);
   });
 
   it("releases the Session once the Run ends", async () => {
-    const sessions = makeSessions(fakeHost(() => events([done]), newLog()));
+    const fake = createFakeHost();
+    fake.emit(done, done);
+    const sessions = makeSessions(fake);
     await collect(sseOf(await send(sessions)).body);
-    expect((await send(sessions)).kind).toBe("started");
+    await collect(sseOf(await send(sessions)).body);
   });
 });

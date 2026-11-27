@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpenCode } from "@opencode/sdk";
 
-export type Host = Awaited<ReturnType<typeof OpenCode.create>>;
+export type Sdk = Awaited<ReturnType<typeof OpenCode.create>>;
 export type LogEntry = { message: string; attributes?: unknown };
 
 export type HostOptions = {
@@ -12,7 +12,7 @@ export type HostOptions = {
   onLog?: (entry: LogEntry) => void;
 };
 
-export async function createHost(options: HostOptions = {}): Promise<Host> {
+export async function createSdk(options: HostOptions = {}): Promise<Sdk> {
   if (options.isolatedHome) await isolate(options.isolatedHome, options.providers ?? {});
   const { OpenCode } = await import("@opencode/sdk");
   return OpenCode.create({
@@ -27,6 +27,10 @@ export async function createHost(options: HostOptions = {}): Promise<Host> {
   });
 }
 
+export async function createHost(options: HostOptions = {}): Promise<Host> {
+  return adaptSdk(await createSdk(options));
+}
+
 async function isolate(home: string, providers: Record<string, unknown>) {
   const configDir = join(home, ".config", "opencode");
   await mkdir(configDir, { recursive: true });
@@ -36,4 +40,83 @@ async function isolate(home: string, providers: Record<string, unknown>) {
   process.env.XDG_CONFIG_HOME = join(home, ".config");
   process.env.APPDATA = join(home, "AppData", "Roaming");
   process.env.LOCALAPPDATA = join(home, "AppData", "Local");
+}
+
+export type HostEvent = { type: string; data?: any };
+export type McpOutcome = "connected" | "needs-auth" | "unavailable";
+
+export type Host = {
+  events(signal: AbortSignal): AsyncIterable<HostEvent>;
+  sessions: {
+    create(input: { directory: string; title: string; model: { providerID: string; id: string } }): Promise<{ id: string }>;
+    prompt(input: { sessionId: string; text: string }): Promise<void>;
+    interrupt(sessionId: string): Promise<void>;
+  };
+  forms: {
+    reply(input: { sessionId: string; formId: string; answer: Record<string, unknown> }): Promise<void>;
+    cancel(input: { sessionId: string; formId: string; message?: string }): Promise<void>;
+  };
+  mcp: { connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome> };
+  close(): Promise<void>;
+};
+
+// `session.form` is not in the SDK's public types (2.4.1); re-check this cast and the E2E suite on every SDK upgrade.
+type SdkFormApi = {
+  reply(input: { sessionID: string; formID: string; answer: Record<string, unknown> }): Promise<unknown>;
+  cancel(input: { sessionID: string; formID: string; message?: string }): Promise<unknown>;
+};
+
+export function adaptSdk(sdk: Sdk): Host {
+  const form = () => (sdk as unknown as { session: { form: SdkFormApi } }).session.form;
+  return {
+    events: (signal) => sdk.events.subscribe({ signal }) as AsyncIterable<HostEvent>,
+
+    sessions: {
+      async create({ directory, title, model }) {
+        const session = await sdk.sessions.create({ location: { directory }, title, model });
+        return { id: session.id };
+      },
+      async prompt({ sessionId, text }) {
+        await sdk.sessions.prompt({ sessionID: sessionId, text });
+      },
+      async interrupt(sessionId) {
+        await sdk.session.interrupt({ sessionID: sessionId });
+      },
+    },
+
+    forms: {
+      async reply({ sessionId, formId, answer }) {
+        await form().reply({ sessionID: sessionId, formID: formId, answer });
+      },
+      async cancel({ sessionId, formId, message }) {
+        await form().cancel({ sessionID: sessionId, formID: formId, message });
+      },
+    },
+
+    mcp: {
+      async connect({ directory, server, url, token }) {
+        const location = { directory };
+        try {
+          await sdk.mcp.add({
+            server,
+            location,
+            config: { type: "remote", url, headers: { Authorization: `Bearer ${token}` } },
+          });
+          await sdk.mcp.connect({ server, location });
+          const { data } = await sdk.mcp.list({ location });
+          const status = data.find((entry) => entry.name === server)?.status;
+          if (status?.status === "connected") return "connected";
+          console.error(`mcp ${server} is not connected:`, status);
+          return status?.status === "needs_auth" ? "needs-auth" : "unavailable";
+        } catch (err) {
+          console.error(`mcp ${server} failed to connect:`, err);
+          return "unavailable";
+        }
+      },
+    },
+
+    close: async () => {
+      await sdk.close();
+    },
+  };
 }

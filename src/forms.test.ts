@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createForms, validateAnswer } from "./forms.ts";
+import { createFakeHost, type FakeHostOptions } from "../test/helpers/fake-host.ts";
 
 const fields = [
   { key: "q0", type: "string", options: [{ value: "README.md" }, { value: "notes.txt" }], custom: false },
@@ -62,43 +63,34 @@ const formCreated = (id = "frm_1") => ({
   },
 });
 
-const setup = (form: Partial<{ reply: (i: unknown) => Promise<void>; cancel: (i: unknown) => Promise<void> }> = {}) => {
-  const log = { replies: [] as unknown[], cancels: [] as unknown[] };
-  const host = {
-    session: {
-      form: {
-        reply: async (input: unknown) => void log.replies.push(input),
-        cancel: async (input: unknown) => void log.cancels.push(input),
-        ...form,
-      },
-    },
-  };
-  return { log, forms: createForms({ host: host as any }) };
+const setup = (options: FakeHostOptions = {}) => {
+  const fake = createFakeHost(options);
+  return { log: fake.log, forms: createForms({ host: fake.host }) };
 };
 
 describe("createForms", () => {
-  it("replies to a pending Form and forwards the validated answer to the SDK", async () => {
+  it("replies to a pending Form and forwards the validated answer to the host", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "ok" });
-    expect(log.replies).toEqual([{ sessionID: "ses_1", formID: "frm_1", answer: { q0: "README.md" } }]);
+    expect(log.replies).toEqual([{ sessionId: "ses_1", formId: "frm_1", answer: { q0: "README.md" } }]);
   });
 
   it("cancels a pending Form with a message", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);
     expect(await forms.cancel("alice", "ses_1", "frm_1", "不需要了")).toEqual({ kind: "ok" });
-    expect(log.cancels).toEqual([{ sessionID: "ses_1", formID: "frm_1", message: "不需要了" }]);
+    expect(log.cancels).toEqual([{ sessionId: "ses_1", formId: "frm_1", message: "不需要了" }]);
   });
 
   it("forwards a cancel without a message unchanged", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);
     await forms.cancel("alice", "ses_1", "frm_1");
-    expect(log.cancels).toStrictEqual([{ sessionID: "ses_1", formID: "frm_1", message: undefined }]);
+    expect(log.cancels).toStrictEqual([{ sessionId: "ses_1", formId: "frm_1", message: undefined }]);
   });
 
-  it("rejects an answer that does not match the Form, without calling the SDK", async () => {
+  it("rejects an answer that does not match the Form, without calling the host", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "other.md" })).toEqual({ kind: "invalid-answer" });
@@ -116,7 +108,7 @@ describe("createForms", () => {
     expect(log.cancels).toEqual([]);
   });
 
-  it.each(["form.replied", "form.cancelled"])("forgets a Form once the SDK reports %s", async (type) => {
+  it.each(["form.replied", "form.cancelled"])("forgets a Form once the host reports %s", async (type) => {
     const { forms } = setup();
     forms.observe(formCreated(), run);
     forms.observe({ type, data: { id: "frm_1", sessionID: "ses_1" } }, run);
@@ -137,11 +129,8 @@ describe("createForms", () => {
     expect(() => forms.observe({ type: "session.text.delta", data: { sessionID: "ses_1", delta: "a" } }, run)).not.toThrow();
   });
 
-  it("maps an SDK failure to conflict for both reply and cancel", async () => {
-    const boom = async () => {
-      throw new Error("form already answered");
-    };
-    const { forms } = setup({ reply: boom, cancel: boom });
+  it("maps a host failure to conflict for both reply and cancel", async () => {
+    const { forms } = setup({ failForms: true });
     forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "conflict" });
     expect(await forms.cancel("alice", "ses_1", "frm_1")).toEqual({ kind: "conflict" });

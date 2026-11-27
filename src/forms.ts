@@ -36,11 +36,6 @@ export function validateAnswer(fields: FormField[], answer: unknown) {
   return z.object(shape).strict().safeParse(answer);
 }
 
-type FormApi = {
-  reply(input: { sessionID: string; formID: string; answer: Record<string, unknown> }): Promise<void>;
-  cancel(input: { sessionID: string; formID: string; message?: string }): Promise<void>;
-};
-
 export type FormResult =
   | { kind: "ok" }
   | { kind: "not-found" }
@@ -49,9 +44,8 @@ export type FormResult =
 
 type Owner = { userId: string; sessionId: string };
 
-export function createForms(deps: { host: Host }) {
+export function createForms(deps: { host: Pick<Host, "forms"> }) {
   const pending = new Map<string, Owner & { fields: FormField[] }>();
-  const sdk = () => (deps.host as unknown as { session: { form: FormApi } }).session.form;
 
   const owned = (userId: string, sessionId: string, formId: string) => {
     const entry = pending.get(formId);
@@ -77,7 +71,7 @@ export function createForms(deps: { host: Host }) {
       const parsed = validateAnswer(entry.fields, answer);
       if (!parsed.success) return { kind: "invalid-answer" };
       try {
-        await sdk().reply({ sessionID: sessionId, formID: formId, answer: parsed.data });
+        await deps.host.forms.reply({ sessionId, formId, answer: parsed.data });
         return { kind: "ok" };
       } catch (err) {
         console.error("form reply failed:", err);
@@ -88,7 +82,7 @@ export function createForms(deps: { host: Host }) {
     async cancel(userId: string, sessionId: string, formId: string, message?: string): Promise<FormResult> {
       if (!owned(userId, sessionId, formId)) return { kind: "not-found" };
       try {
-        await sdk().cancel({ sessionID: sessionId, formID: formId, message });
+        await deps.host.forms.cancel({ sessionId, formId, message });
         return { kind: "ok" };
       } catch (err) {
         console.error("form cancel failed:", err);

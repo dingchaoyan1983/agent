@@ -1,4 +1,4 @@
-import type { Host } from "./host.ts";
+import type { Host, HostEvent } from "./host.ts";
 import type { Store } from "./store.ts";
 import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
@@ -6,7 +6,7 @@ import type { Forms } from "./forms.ts";
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
-export const sessionOf = (event: any): string | undefined => event.data?.sessionID ?? event.data?.form?.sessionID;
+export const sessionOf = (event: HostEvent): string | undefined => event.data?.sessionID ?? event.data?.form?.sessionID;
 
 export type SendResult =
   | { kind: "not-found" }
@@ -16,7 +16,7 @@ export type SendResult =
   | { kind: "started"; sse: Pick<ReturnType<typeof openSse>, "headers" | "body"> };
 
 export function createSessions(deps: {
-  host: Host;
+  host: Pick<Host, "events" | "sessions">;
   store: Pick<Store, "sessionOwner" | "saveSession">;
   mcp: Pick<McpAccess, "prepare">;
   forms: Pick<Forms, "observe" | "clear">;
@@ -29,9 +29,7 @@ export function createSessions(deps: {
     const sse = openSse();
     void (async () => {
       const local = new AbortController();
-      const events = deps.host.events
-        .subscribe({ signal: AbortSignal.any([signal, local.signal]) })
-        [Symbol.asyncIterator]();
+      const events = deps.host.events(AbortSignal.any([signal, local.signal]))[Symbol.asyncIterator]();
       let terminated = false;
       try {
         const pump = (async () => {
@@ -47,7 +45,7 @@ export function createSessions(deps: {
             }
           }
         })();
-        await deps.host.sessions.prompt({ sessionID: sessionId, text });
+        await deps.host.sessions.prompt({ sessionId, text });
         await pump;
       } catch (err) {
         console.error("prompt failed:", err);
@@ -55,8 +53,8 @@ export function createSessions(deps: {
         local.abort();
         deps.forms.clear(sessionId);
         if (signal.aborted && !terminated) {
-          await deps.host.session
-            .interrupt({ sessionID: sessionId })
+          await deps.host.sessions
+            .interrupt(sessionId)
             .catch((err: unknown) => console.error("interrupt failed:", err));
         }
         runningSessions.delete(sessionId);
@@ -88,7 +86,7 @@ export function createSessions(deps: {
     async create(userId: string): Promise<string> {
       const directory = deps.directoryOf(userId);
       if (!directory) throw new Error("请先初始化 Workspace");
-      const session = await deps.host.sessions.create({ location: { directory }, title: "chat", model: deps.model });
+      const session = await deps.host.sessions.create({ directory, title: "chat", model: deps.model });
       deps.store.saveSession(session.id, userId);
       return session.id;
     },

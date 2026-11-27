@@ -1,7 +1,7 @@
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { createHost } from "../src/host.ts";
+import { createSdk as createHost } from "../src/host.ts";
 import { providers } from "../src/providers.ts";
 import { buildWorkspaceConfig } from "../src/workspace.ts";
 

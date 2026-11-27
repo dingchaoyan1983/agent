@@ -8,6 +8,10 @@ bv-agent 是 standard-api 的对话式 Agent 网关。它为每个用户提供�
 在某个 Workspace 中，由 Session 驱动、以对话方式回应用户的助手。
 _避免_：机器人、assistant
 
+**Host**（宿主）：
+在网关进程内运行 Agent 的引擎，目前是 OpenCode SDK。网关只通过 Host 的 interface 使用它。
+_避免_：runtime、SDK（SDK 是 Host 的一个实现，不是概念本身）
+
 **Workspace**：
 某个用户专属的工作目录，Agent 在其中运行。保存该用户的 MCP 配置与 Skill。
 _避免_：location、租户、用户目录

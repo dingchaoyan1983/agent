@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { openStore } from "./store.ts";
 import { createOAuth } from "./oauth.ts";
 import { buildWorkspaceConfig, createWorkspaces } from "./workspace.ts";
-import { createHost } from "./host.ts";
+import { createHost, createSdk } from "./host.ts";
 import { createMcpAccess } from "./mcp.ts";
 import { startFakeMcp, startUnauthorizedMcp } from "../test/fixtures/fake-mcp.ts";
 
@@ -37,20 +37,20 @@ describe("OAuth MCP initialization (fake services)", () => {
     await oauth.complete(url.searchParams.get("state")!, "code-1");
     expect(await oauth.accessToken("alice", "oauth-fake")).toBe("t1");
 
-    const host = await createHost({ isolatedHome: join(dir, "home"), providers: {} });
+    const sdk = await createSdk({ isolatedHome: join(dir, "home"), providers: {} });
     try {
-      await host.mcp.add({
+      await sdk.mcp.add({
         server: "oauth-fake",
         location: { directory },
         config: { type: "remote", url: fake.url, headers: { Authorization: `Bearer ${await oauth.accessToken("alice", "oauth-fake")}` } },
       });
-      await host.mcp.connect({ server: "oauth-fake", location: { directory } });
+      await sdk.mcp.connect({ server: "oauth-fake", location: { directory } });
       await new Promise((r) => setTimeout(r, 2000));
       expect(fake.seenAuthorization).toContain("Bearer t1");
-      const list = JSON.stringify(await host.mcp.list({ location: { directory } }));
+      const list = JSON.stringify(await sdk.mcp.list({ location: { directory } }));
       expect(list).toContain("oauth-fake");
     } finally {
-      await host.close();
+      await sdk.close();
       await fake.close();
       store.close();
     }

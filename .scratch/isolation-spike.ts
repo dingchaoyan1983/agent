@@ -22,7 +22,7 @@ if (mode === "home-providers") {
   );
 }
 
-const { createHost } = await import("../src/host.ts");
+const { createSdk: createHost } = await import("../src/host.ts");
 const dir = await mkdtemp(join(tmpdir(), "bv-iso-"));
 await writeFile(join(dir, "opencode.jsonc"), JSON.stringify({ mcp: { servers: {} } }));
 
