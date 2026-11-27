@@ -44,6 +44,10 @@ export function createApp(deps: {
   const router = new Router();
   const auth = requireUser(deps.verify);
 
+  router.get("/health", (ctx) => {
+    ctx.body = { status: "ok" };
+  });
+
   router.post("/workspace", auth, async (ctx) => {
     ctx.body = await deps.workspaces.provision(ctx.state.userId);
   });

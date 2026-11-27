@@ -67,6 +67,14 @@ const postJson = (base: string, path: string, body: unknown) =>
   });
 
 describe("routes", () => {
+  it("serves /health without a token", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await fetch(`${base}/health`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ status: "ok" });
+    });
+  });
+
   it("rejects requests without a valid admin-token", async () => {
     await withServer(createApp(deps()), async (base) => {
       const res = await fetch(`${base}/workspace`, { method: "POST" });

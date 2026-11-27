@@ -16,6 +16,11 @@ describe("loadConfig", () => {
     expect(config.DATA_DIR).toBe("./data");
   });
 
+  it("defaults HOST to 127.0.0.1 and accepts an override", () => {
+    expect(loadConfig(valid).HOST).toBe("127.0.0.1");
+    expect(loadConfig({ ...valid, HOST: "0.0.0.0" }).HOST).toBe("0.0.0.0");
+  });
+
   it("rejects a TOKEN_KEY that is not 64 hex characters", () => {
     expect(() => loadConfig({ ...valid, TOKEN_KEY: "short" })).toThrow();
   });

@@ -44,8 +44,8 @@ const sessions = createSessions({
 });
 
 const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions, forms });
-const server = app.listen(config.PORT, "127.0.0.1", () => {
-  console.log(`bv-agent listening on http://127.0.0.1:${config.PORT}`);
+const server = app.listen(config.PORT, config.HOST, () => {
+  console.log(`bv-agent listening on http://${config.HOST}:${config.PORT}`);
 });
 
 const shutdown = async () => {

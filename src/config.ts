@@ -6,6 +6,7 @@ const table: Record<string, { models: Record<string, unknown> }> = providers;
 const schema = z
   .object({
     PORT: z.coerce.number().int().positive().default(4400),
+    HOST: z.string().min(1).default("127.0.0.1"),
     DATA_DIR: z.string().default("./data"),
     BACKEND_ME_URL: z.url(),
     PUBLIC_BASE_URL: z.url(),
