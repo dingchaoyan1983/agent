@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { createSessions, sessionOf, type SendResult } from "./sessions.ts";
 import { createForms, type Forms } from "./forms.ts";
+import type { McpAccess, McpResult } from "./mcp.ts";
 
 async function* events(list: unknown[]) {
   for (const e of list) yield e;
@@ -39,7 +40,6 @@ const fakeHost = (
 ) => ({
   events: { subscribe },
   sessions: { prompt: async (input: unknown) => void log.prompts.push(input), create: async () => ({ id: "ses_1" }) },
-  mcp: { add: async () => {}, connect: async () => {} },
   session: {
     interrupt: async (input: unknown) => {
       log.interrupts.push(input);
@@ -51,14 +51,17 @@ const fakeHost = (
   },
 });
 
-const fakeStore = { listMcpServers: () => [], saveSession: () => {}, sessionOwner: () => "alice" };
-const fakeOAuth = { accessToken: async () => null };
+const fakeStore = { saveSession: () => {}, sessionOwner: () => "alice" };
+const ready = { kind: "ready" } as const;
 
-const makeSessions = (host: unknown, over: { store?: object; oauth?: object; forms?: Pick<Forms, "observe" | "clear"> } = {}) =>
+const makeSessions = (
+  host: unknown,
+  over: { store?: object; mcp?: Pick<McpAccess, "prepare">; forms?: Pick<Forms, "observe" | "clear"> } = {},
+) =>
   createSessions({
     host: host as any,
     store: { ...fakeStore, ...over.store } as any,
-    oauth: { ...fakeOAuth, ...over.oauth } as any,
+    mcp: over.mcp ?? { prepare: async () => ready },
     forms: over.forms ?? createForms({ host: host as any }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
@@ -72,7 +75,6 @@ const sseOf = (result: SendResult) => {
 const open = async (sessions: ReturnType<typeof makeSessions>, signal = new AbortController().signal) =>
   sseOf(await sessions.send("alice", "ses_1", "hi", signal));
 
-const oauthServer = { name: "s", url: "http://mcp.local", oauth: {} };
 const done = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } };
 
 const collect = async (body: NodeJS.ReadableStream) => {
@@ -184,35 +186,56 @@ describe("send", () => {
   const send = (sessions: ReturnType<typeof makeSessions>) =>
     sessions.send("alice", "ses_1", "hi", new AbortController().signal);
 
-  it("returns not-found for a session owned by someone else, without prompting", async () => {
+  const recordingMcp = (result: McpResult = ready) => {
+    const calls: unknown[][] = [];
+    return {
+      calls,
+      mcp: {
+        prepare: async (...args: unknown[]) => {
+          calls.push(args);
+          return result;
+        },
+      } as Pick<McpAccess, "prepare">,
+    };
+  };
+
+  it("returns not-found for a session owned by someone else, without prompting or preparing MCP", async () => {
     const log = newLog();
-    const sessions = makeSessions(fakeHost(() => events([]), log), { store: { sessionOwner: () => "bob" } });
+    const { calls, mcp } = recordingMcp();
+    const sessions = makeSessions(fakeHost(() => events([]), log), { store: { sessionOwner: () => "bob" }, mcp });
     expect(await send(sessions)).toEqual({ kind: "not-found" });
     expect(log.prompts).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
-  it("returns busy while a Run is in progress", async () => {
+  it("returns busy while a Run is in progress, without preparing MCP again", async () => {
     const ch = channel();
-    const sessions = makeSessions(fakeHost(ch.iterate, newLog()));
+    const { calls, mcp } = recordingMcp();
+    const sessions = makeSessions(fakeHost(ch.iterate, newLog()), { mcp });
     const first = sseOf(await send(sessions));
     expect(await send(sessions)).toEqual({ kind: "busy" });
+    expect(calls).toHaveLength(1);
     ch.push(done);
     ch.close();
     await collect(first.body);
   });
 
+  it("prepares MCP for the user's Workspace before starting the Run", async () => {
+    const { calls, mcp } = recordingMcp();
+    const sessions = makeSessions(fakeHost(() => events([done]), newLog()), { mcp });
+    await collect(sseOf(await send(sessions)).body);
+    expect(calls).toEqual([["alice", "/ws/alice"]]);
+  });
+
   it("lets exactly one of two concurrent sends start", async () => {
     const ch = channel();
-    const slowOAuth = {
-      accessToken: async () => {
+    const slow = {
+      prepare: async () => {
         await new Promise((r) => setTimeout(r, 20));
-        return "t";
+        return ready;
       },
     };
-    const sessions = makeSessions(fakeHost(ch.iterate, newLog()), {
-      store: { listMcpServers: () => [oauthServer] },
-      oauth: slowOAuth,
-    });
+    const sessions = makeSessions(fakeHost(ch.iterate, newLog()), { mcp: slow });
     const results = await Promise.all([send(sessions), send(sessions)]);
     expect(results.map((r) => r.kind).sort()).toEqual(["busy", "started"]);
     ch.push(done);
@@ -220,25 +243,33 @@ describe("send", () => {
     await collect(sseOf(results.find((r) => r.kind === "started")!).body);
   });
 
-  it("returns auth-required with the missing servers and releases the Session", async () => {
-    let token: string | null = null;
-    const sessions = makeSessions(fakeHost(() => events([done]), newLog()), {
-      store: { listMcpServers: () => [oauthServer] },
-      oauth: { accessToken: async () => token },
-    });
+  it("returns auth-required with the servers and releases the Session", async () => {
+    let result: McpResult = { kind: "auth-required", servers: ["s"] };
+    const log = newLog();
+    const sessions = makeSessions(fakeHost(() => events([done]), log), { mcp: { prepare: async () => result } });
     expect(await send(sessions)).toEqual({ kind: "auth-required", servers: ["s"] });
-    token = "t";
+    expect(log.prompts).toEqual([]);
+    result = ready;
     await collect(sseOf(await send(sessions)).body);
   });
 
-  it("releases the Session when the authorization check throws", async () => {
+  it("returns mcp-unavailable with the servers, does not start the Run, and releases the Session", async () => {
+    let result: McpResult = { kind: "unavailable", servers: ["s"] };
+    const log = newLog();
+    const sessions = makeSessions(fakeHost(() => events([done]), log), { mcp: { prepare: async () => result } });
+    expect(await send(sessions)).toEqual({ kind: "mcp-unavailable", servers: ["s"] });
+    expect(log.prompts).toEqual([]);
+    result = ready;
+    await collect(sseOf(await send(sessions)).body);
+  });
+
+  it("releases the Session when preparing MCP throws", async () => {
     let fail = true;
     const sessions = makeSessions(fakeHost(() => events([done]), newLog()), {
-      store: { listMcpServers: () => [oauthServer] },
-      oauth: {
-        accessToken: async () => {
+      mcp: {
+        prepare: async () => {
           if (fail) throw new Error("token endpoint down");
-          return "t";
+          return ready;
         },
       },
     });

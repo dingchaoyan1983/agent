@@ -9,6 +9,7 @@ import { createOAuth } from "../../src/oauth.ts";
 import { createWorkspaces } from "../../src/workspace.ts";
 import { createSessions } from "../../src/sessions.ts";
 import { createForms } from "../../src/forms.ts";
+import { createMcpAccess } from "../../src/mcp.ts";
 import { createApp } from "../../src/app.ts";
 
 export type Parsed = { type: string; data?: any };
@@ -65,10 +66,11 @@ export async function startE2eApp() {
   const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
   const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
   const forms = createForms({ host });
+  const mcp = createMcpAccess({ host, store, oauth });
   const sessions = createSessions({
     host,
     store,
-    oauth,
+    mcp,
     forms,
     model,
     directoryOf: (userId) => store.getWorkspace(userId),

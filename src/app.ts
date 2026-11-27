@@ -91,6 +91,10 @@ export function createApp(deps: {
         ctx.status = 428;
         ctx.body = { error: "authorization required", servers: result.servers };
         return;
+      case "mcp-unavailable":
+        ctx.status = 502;
+        ctx.body = { error: "mcp unavailable", servers: result.servers };
+        return;
       case "started":
         ctx.status = 200;
         ctx.set(result.sse.headers);

@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, mkdir, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { openStore } from "./store.ts";
 import { createOAuth } from "./oauth.ts";
-import { createWorkspaces } from "./workspace.ts";
+import { buildWorkspaceConfig, createWorkspaces } from "./workspace.ts";
 import { createHost } from "./host.ts";
-import { startFakeMcp } from "../test/fixtures/fake-mcp.ts";
+import { createMcpAccess } from "./mcp.ts";
+import { startFakeMcp, startUnauthorizedMcp } from "../test/fixtures/fake-mcp.ts";
 
 describe("OAuth MCP initialization (fake services)", () => {
   it("authorizes once and makes the MCP visible in the workspace", async () => {
@@ -56,5 +57,39 @@ describe("OAuth MCP initialization (fake services)", () => {
 
     const config = JSON.parse(await readFile(join(directory, "opencode.jsonc"), "utf8"));
     expect(JSON.stringify(config)).not.toContain("t1");
+  }, 60_000);
+});
+
+describe("MCP access against the real SDK", () => {
+  it("maps real connection outcomes to ready, auth-required and unavailable", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "bv-mcp-"));
+    const good = await startFakeMcp();
+    const rejecting = await startUnauthorizedMcp();
+    const host = await createHost({ isolatedHome: join(dir, "home"), providers: {} });
+    const oauth = { accessToken: async () => "t" };
+    const oauthConfig = { authorizationUrl: "http://auth.local/authorize", tokenUrl: "http://auth.local/token", clientId: "cid" };
+
+    const prepareFor = async (name: string, url: string) => {
+      const store = openStore(":memory:");
+      store.addMcpServer({ name, url, oauth: oauthConfig });
+      const directory = join(dir, name);
+      await mkdir(directory, { recursive: true });
+      await writeFile(join(directory, "opencode.jsonc"), JSON.stringify(buildWorkspaceConfig([])));
+      try {
+        return await createMcpAccess({ host, store, oauth }).prepare("alice", directory);
+      } finally {
+        store.close();
+      }
+    };
+
+    try {
+      expect(await prepareFor("good", good.url)).toEqual({ kind: "ready" });
+      expect(await prepareFor("rejecting", rejecting.url)).toEqual({ kind: "auth-required", servers: ["rejecting"] });
+      expect(await prepareFor("down", "http://127.0.0.1:1/mcp")).toEqual({ kind: "unavailable", servers: ["down"] });
+    } finally {
+      await host.close();
+      await good.close();
+      await rejecting.close();
+    }
   }, 60_000);
 });

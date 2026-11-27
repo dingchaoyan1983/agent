@@ -95,6 +95,7 @@ describe("routes", () => {
     [{ kind: "not-found" }, 404, { error: "not found" }],
     [{ kind: "busy" }, 409, { error: "session is busy" }],
     [{ kind: "auth-required", servers: ["secure"] }, 428, { error: "authorization required", servers: ["secure"] }],
+    [{ kind: "mcp-unavailable", servers: ["secure"] }, 502, { error: "mcp unavailable", servers: ["secure"] }],
   ])("maps the send result %j to status %i", async (result, status, body) => {
     const sessions = sessionsStub({ send: async () => result });
     await withServer(createApp(deps({ sessions } as any)), async (base) => {

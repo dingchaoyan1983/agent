@@ -10,6 +10,7 @@ import { createOAuth } from "../src/oauth.ts";
 import { createWorkspaces } from "../src/workspace.ts";
 import { createSessions } from "../src/sessions.ts";
 import { createForms } from "../src/forms.ts";
+import { createMcpAccess } from "../src/mcp.ts";
 import { createApp } from "../src/app.ts";
 
 const root = await mkdtemp(join(tmpdir(), "bv-http-"));
@@ -20,11 +21,12 @@ const store = openStore(":memory:");
 const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
 const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
 const forms = createForms({ host });
+const mcp = createMcpAccess({ host, store, oauth });
 const sessions = createSessions({
   host,
   store,
-  oauth,
-    forms,
+  mcp,
+  forms,
   model: { providerID: process.env.MODEL_PROVIDER!, id: process.env.MODEL_ID! },
   directoryOf: (userId) => store.getWorkspace(userId),
 });

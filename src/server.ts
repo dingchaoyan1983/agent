@@ -9,6 +9,7 @@ import { createHost } from "./host.ts";
 import { providers } from "./providers.ts";
 import { createSessions } from "./sessions.ts";
 import { createForms } from "./forms.ts";
+import { createMcpAccess } from "./mcp.ts";
 import { createApp } from "./app.ts";
 
 const config = loadConfig();
@@ -32,11 +33,12 @@ const workspaces = createWorkspaces({
   skillsDir: "skills",
 });
 const forms = createForms({ host });
+const mcp = createMcpAccess({ host, store, oauth });
 const sessions = createSessions({
   host,
   store,
-  oauth,
-    forms,
+  mcp,
+  forms,
   model: { providerID: config.MODEL_PROVIDER, id: config.MODEL_ID },
   directoryOf: (userId) => store.getWorkspace(userId),
 });

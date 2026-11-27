@@ -1,10 +1,8 @@
 import type { Host } from "./host.ts";
 import type { Store } from "./store.ts";
-import type { createOAuth } from "./oauth.ts";
+import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
 import type { Forms } from "./forms.ts";
-
-type OAuth = ReturnType<typeof createOAuth>;
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
@@ -14,40 +12,20 @@ export type SendResult =
   | { kind: "not-found" }
   | { kind: "busy" }
   | { kind: "auth-required"; servers: string[] }
+  | { kind: "mcp-unavailable"; servers: string[] }
   | { kind: "started"; sse: Pick<ReturnType<typeof openSse>, "headers" | "body"> };
 
 export function createSessions(deps: {
   host: Host;
-  store: Store;
-  oauth: OAuth;
+  store: Pick<Store, "sessionOwner" | "saveSession">;
+  mcp: Pick<McpAccess, "prepare">;
   forms: Pick<Forms, "observe" | "clear">;
   model: { providerID: string; id: string };
   directoryOf: (userId: string) => string | undefined;
 }) {
   const runningSessions = new Set<string>();
 
-  const missingAuth = async (userId: string) => {
-    const out: string[] = [];
-    for (const s of deps.store.listMcpServers().filter((s) => s.oauth)) {
-      if (!(await deps.oauth.accessToken(userId, s.name))) out.push(s.name);
-    }
-    return out;
-  };
-
-  const registerOAuthServers = async (userId: string, directory: string) => {
-    for (const s of deps.store.listMcpServers().filter((s) => s.oauth)) {
-      const token = (await deps.oauth.accessToken(userId, s.name))!;
-      await deps.host.mcp.add({
-        server: s.name,
-        location: { directory },
-        config: { type: "remote", url: s.url, headers: { Authorization: `Bearer ${token}` } },
-      });
-      await deps.host.mcp.connect({ server: s.name, location: { directory } });
-    }
-  };
-
   const startRun = (userId: string, sessionId: string, text: string, signal: AbortSignal) => {
-    const directory = deps.directoryOf(userId)!;
     const sse = openSse();
     void (async () => {
       const local = new AbortController();
@@ -56,7 +34,6 @@ export function createSessions(deps: {
         [Symbol.asyncIterator]();
       let terminated = false;
       try {
-        await registerOAuthServers(userId, directory);
         const pump = (async () => {
           for (;;) {
             const { value: event, done } = await events.next();
@@ -96,8 +73,9 @@ export function createSessions(deps: {
     runningSessions.add(sessionId);
     let streaming = false;
     try {
-      const servers = await missingAuth(userId);
-      if (servers.length > 0) return { kind: "auth-required", servers };
+      const mcp = await deps.mcp.prepare(userId, deps.directoryOf(userId)!);
+      if (mcp.kind === "auth-required") return { kind: "auth-required", servers: mcp.servers };
+      if (mcp.kind === "unavailable") return { kind: "mcp-unavailable", servers: mcp.servers };
       const sse = startRun(userId, sessionId, text, signal);
       streaming = true;
       return { kind: "started", sse };
