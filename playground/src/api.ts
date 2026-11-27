@@ -1,0 +1,85 @@
+import { failureMessage, type FailureBody } from "./errors.ts";
+import { parseSse, type StreamEvent } from "./sse.ts";
+
+export class HttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function httpError(res: Response): Promise<HttpError> {
+  const body: FailureBody = await res.json().catch(() => ({}));
+  return new HttpError(res.status, failureMessage(res.status, body));
+}
+
+async function formError(res: Response): Promise<HttpError> {
+  if (res.status === 401) return httpError(res);
+  const body: FailureBody = await res.json().catch(() => ({}));
+  return new HttpError(res.status, body.error ?? `请求失败（${res.status}）`);
+}
+
+export function setAdminToken(token: string) {
+  document.cookie = `admin-token=${token}; path=/`;
+}
+
+export async function provisionWorkspace(): Promise<void> {
+  const res = await fetch("/workspace", { method: "POST" });
+  if (!res.ok) throw await httpError(res);
+}
+
+export async function createSession(): Promise<string> {
+  const res = await fetch("/sessions", { method: "POST" });
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()).sessionId;
+}
+
+export async function sendMessage(
+  sessionId: string,
+  text: string,
+  signal: AbortSignal,
+  onEvent: (event: StreamEvent) => void,
+): Promise<void> {
+  const res = await fetch(`/sessions/${sessionId}/messages`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text }),
+    signal,
+  });
+  if (!res.ok) throw await httpError(res);
+  await readEvents(res.body!, onEvent);
+}
+
+export async function readEvents(body: ReadableStream<Uint8Array>, onEvent: (event: StreamEvent) => void): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const parsed = parseSse(buffer);
+    buffer = parsed.rest;
+    parsed.events.forEach(onEvent);
+  }
+}
+
+export async function replyForm(sessionId: string, formId: string, answer: Record<string, unknown>): Promise<void> {
+  const res = await fetch(`/sessions/${sessionId}/forms/${formId}/reply`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ answer }),
+  });
+  if (!res.ok) throw await formError(res);
+}
+
+export async function cancelForm(sessionId: string, formId: string): Promise<void> {
+  const res = await fetch(`/sessions/${sessionId}/forms/${formId}/cancel`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw await formError(res);
+}

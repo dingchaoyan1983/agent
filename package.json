@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "register-mcp": "tsx scripts/register-mcp.ts",
-    "gates": "tsx scripts/spike-gates.ts"
+    "gates": "tsx scripts/spike-gates.ts",
+    "playground": "pnpm --filter bv-agent-playground dev"
   },
   "dependencies": {
     "@koa/router": "^15.7.1",

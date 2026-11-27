@@ -1,0 +1,40 @@
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  font-family: system-ui, sans-serif;
+}
+
+.user {
+  text-align: right;
+  margin: 8px 0;
+}
+
+.agent {
+  white-space: pre-wrap;
+  margin: 8px 0;
+}
+
+form {
+  display: flex;
+  gap: 8px;
+}
+
+form input {
+  flex: 1;
+}
+
+.form-card {
+  margin: 8px 0;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+}
