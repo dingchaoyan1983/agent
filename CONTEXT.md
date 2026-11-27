@@ -1,0 +1,44 @@
+# bv-agent
+
+bv-agent 是 standard-api 的对话式 Agent 网关。它为每个用户提供独立的 Workspace，在其中运行 Agent，并负责鉴权与 MCP Server 的 OAuth 授权。
+
+## 术语
+
+**Agent**：
+在某个 Workspace 中，由 Session 驱动、以对话方式回应用户的助手。
+_避免_：机器人、assistant
+
+**Workspace**：
+某个用户专属的工作目录，Agent 在其中运行。保存该用户的 MCP 配置与 Skill。
+_避免_：location、租户、用户目录
+
+**Session**：
+一个用户与 Agent 之间的一条对话。同一 Session 同时只有一个 Run。
+_避免_：chat、线程
+
+**Run**：
+一个 Session 里，由一条用户消息触发、到终止事件为止的整个过程。
+_避免_：turn、execution
+
+**Form**：
+Agent 在 Run 中向用户发起、需要用户回答才能继续的一组问题。
+_避免_：question（那是创建 Form 的工具名）、popup
+
+**待答 Form**：
+已创建、尚未被回答或取消的 Form。只在所属 Run 存续期间有效。
+
+**Skill**：
+Agent 可按需加载的一组指令包，由 `SKILL.md` 描述。
+_避免_：插件、prompt 模板
+
+**MCP Server**：
+管理员登记的外部工具服务。用户不能自行添加。
+_避免_：连接器、插件
+
+**Credential**：
+网关为某个用户与某个 MCP Server 持有的 OAuth 授权结果。
+_避免_：token（语义太宽）、secret
+
+**授权**：
+用户在浏览器中同意一次 OAuth 授权的过程。之后的续期由网关自动完成。
+_避免_：登录

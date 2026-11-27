@@ -1,0 +1,26 @@
+import { describe, it, expect } from "vitest";
+import { loadConfig } from "./config.ts";
+
+const valid = {
+  BACKEND_ME_URL: "http://backend.local/api/me",
+  PUBLIC_BASE_URL: "http://localhost:4400",
+  TOKEN_KEY: "a".repeat(64),
+  MODEL_PROVIDER: "dmxapi",
+  MODEL_ID: "deepseek-v4.1-flash-1017",
+};
+
+describe("loadConfig", () => {
+  it("parses required values and applies defaults", () => {
+    const config = loadConfig(valid);
+    expect(config.PORT).toBe(4400);
+    expect(config.DATA_DIR).toBe("./data");
+  });
+
+  it("rejects a TOKEN_KEY that is not 64 hex characters", () => {
+    expect(() => loadConfig({ ...valid, TOKEN_KEY: "short" })).toThrow();
+  });
+
+  it("rejects a model that is not in the provider whitelist", () => {
+    expect(() => loadConfig({ ...valid, MODEL_ID: "not-allowed" })).toThrow();
+  });
+});

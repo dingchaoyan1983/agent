@@ -1,0 +1,53 @@
+import { mkdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { loadConfig } from "./config.ts";
+import { openStore } from "./store.ts";
+import { createVerifier } from "./auth.ts";
+import { createWorkspaces } from "./workspace.ts";
+import { createOAuth } from "./oauth.ts";
+import { createHost } from "./host.ts";
+import { providers } from "./providers.ts";
+import { createSessions } from "./sessions.ts";
+import { createApp } from "./app.ts";
+
+const config = loadConfig();
+const dataDir = resolve(config.DATA_DIR);
+mkdirSync(dataDir, { recursive: true });
+
+const store = openStore(join(dataDir, "bv-agent.db"));
+const host = await createHost({
+  databasePath: join(dataDir, "sessions.db"),
+  isolatedHome: join(dataDir, "host-home"),
+  providers,
+});
+const oauth = createOAuth({
+  store,
+  key: Buffer.from(config.TOKEN_KEY, "hex"),
+  redirectUri: `${config.PUBLIC_BASE_URL}/oauth/callback`,
+});
+const workspaces = createWorkspaces({
+  store,
+  rootDir: join(dataDir, "users"),
+  skillsDir: "skills",
+});
+const sessions = createSessions({
+  host,
+  store,
+  oauth,
+  model: { providerID: config.MODEL_PROVIDER, id: config.MODEL_ID },
+  directoryOf: (userId) => store.getWorkspace(userId),
+});
+
+const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions });
+const server = app.listen(config.PORT, "127.0.0.1", () => {
+  console.log(`bv-agent listening on http://127.0.0.1:${config.PORT}`);
+});
+
+const shutdown = async () => {
+  server.close();
+  await host.close();
+  store.close();
+  process.exit(0);
+};
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
