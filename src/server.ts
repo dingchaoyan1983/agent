@@ -8,6 +8,7 @@ import { createOAuth } from "./oauth.ts";
 import { createHost } from "./host.ts";
 import { providers } from "./providers.ts";
 import { createSessions } from "./sessions.ts";
+import { createForms } from "./forms.ts";
 import { createApp } from "./app.ts";
 
 const config = loadConfig();
@@ -30,15 +31,17 @@ const workspaces = createWorkspaces({
   rootDir: join(dataDir, "users"),
   skillsDir: "skills",
 });
+const forms = createForms({ host });
 const sessions = createSessions({
   host,
   store,
   oauth,
+    forms,
   model: { providerID: config.MODEL_PROVIDER, id: config.MODEL_ID },
   directoryOf: (userId) => store.getWorkspace(userId),
 });
 
-const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions });
+const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions, forms });
 const server = app.listen(config.PORT, "127.0.0.1", () => {
   console.log(`bv-agent listening on http://127.0.0.1:${config.PORT}`);
 });

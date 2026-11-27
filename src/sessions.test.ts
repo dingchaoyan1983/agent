@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { createSessions, sessionOf, type SendResult } from "./sessions.ts";
-import { FormError } from "./forms.ts";
+import { createForms, type Forms } from "./forms.ts";
 
 async function* events(list: unknown[]) {
   for (const e of list) yield e;
@@ -36,14 +36,6 @@ const channel = () => {
 const fakeHost = (
   subscribe: () => AsyncIterable<unknown>,
   log: { interrupts: unknown[]; replies: unknown[]; cancels: unknown[]; prompts: unknown[] },
-  form = {
-    reply: async (input: unknown) => {
-      log.replies.push(input);
-    },
-    cancel: async (input: unknown) => {
-      log.cancels.push(input);
-    },
-  },
 ) => ({
   events: { subscribe },
   sessions: { prompt: async (input: unknown) => void log.prompts.push(input), create: async () => ({ id: "ses_1" }) },
@@ -52,18 +44,22 @@ const fakeHost = (
     interrupt: async (input: unknown) => {
       log.interrupts.push(input);
     },
-    form,
+    form: {
+      reply: async (input: unknown) => void log.replies.push(input),
+      cancel: async (input: unknown) => void log.cancels.push(input),
+    },
   },
 });
 
 const fakeStore = { listMcpServers: () => [], saveSession: () => {}, sessionOwner: () => "alice" };
 const fakeOAuth = { accessToken: async () => null };
 
-const makeSessions = (host: unknown, over: { store?: object; oauth?: object } = {}) =>
+const makeSessions = (host: unknown, over: { store?: object; oauth?: object; forms?: Pick<Forms, "observe" | "clear"> } = {}) =>
   createSessions({
     host: host as any,
     store: { ...fakeStore, ...over.store } as any,
     oauth: { ...fakeOAuth, ...over.oauth } as any,
+    forms: over.forms ?? createForms({ host: host as any }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
   });
@@ -154,114 +150,33 @@ describe("run", () => {
   });
 });
 
-describe("pending forms", () => {
-  it("replies to a pending form and forwards the answer to the SDK", async () => {
+describe("Forms during a Run", () => {
+  it("hands a created Form to the forms module while the Run is open", async () => {
     const ch = channel();
     const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
+    const host = fakeHost(ch.iterate, log);
+    const forms = createForms({ host: host as any });
+    const sse = await open(makeSessions(host, { forms }));
     ch.push(formCreated());
     await tick();
-    await sessions.replyForm("alice", "ses_1", "frm_1", { q0: "README.md" });
+    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "ok" });
     expect(log.replies).toEqual([{ sessionID: "ses_1", formID: "frm_1", answer: { q0: "README.md" } }]);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+    ch.push(done);
     ch.close();
     await collect(sse.body);
   });
 
-  it("cancels a pending form with an optional message", async () => {
+  it("clears the Run's Forms when the Run ends", async () => {
     const ch = channel();
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
+    const host = fakeHost(ch.iterate, newLog());
+    const forms = createForms({ host: host as any });
+    const sse = await open(makeSessions(host, { forms }));
     ch.push(formCreated());
     await tick();
-    await sessions.cancelForm("alice", "ses_1", "frm_1", "不需要了");
-    expect(log.cancels).toEqual([{ sessionID: "ses_1", formID: "frm_1", message: "不需要了" }]);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
+    ch.push(done);
     ch.close();
     await collect(sse.body);
-  });
-
-  it("rejects an answer that does not match the form, without calling the SDK", async () => {
-    const ch = channel();
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
-    ch.push(formCreated());
-    await tick();
-    const err = await sessions.replyForm("alice", "ses_1", "frm_1", { q0: "other.md" }).catch((e) => e);
-    expect(err).toBeInstanceOf(FormError);
-    expect(err.status).toBe(400);
-    expect(log.replies).toEqual([]);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
-    ch.close();
-    await collect(sse.body);
-  });
-
-  it("returns 404 for another user's form", async () => {
-    const ch = channel();
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
-    ch.push(formCreated());
-    await tick();
-    const err = await sessions.replyForm("bob", "ses_1", "frm_1", { q0: "README.md" }).catch((e) => e);
-    expect(err.status).toBe(404);
-    expect(log.replies).toEqual([]);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
-    ch.close();
-    await collect(sse.body);
-  });
-
-  it("drops a form once the SDK reports it replied", async () => {
-    const ch = channel();
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
-    ch.push(formCreated());
-    await tick();
-    ch.push({ type: "form.replied", data: { id: "frm_1", sessionID: "ses_1", answer: { q0: "README.md" } } });
-    await tick();
-    const err = await sessions.replyForm("alice", "ses_1", "frm_1", { q0: "README.md" }).catch((e) => e);
-    expect(err.status).toBe(404);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
-    ch.close();
-    await collect(sse.body);
-  });
-
-  it("clears pending forms when the stream ends", async () => {
-    const ch = channel();
-    const log = newLog();
-    const sessions = makeSessions(fakeHost(ch.iterate, log));
-    const sse = await open(sessions);
-    ch.push(formCreated());
-    await tick();
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
-    ch.close();
-    await collect(sse.body);
-    const err = await sessions.replyForm("alice", "ses_1", "frm_1", { q0: "README.md" }).catch((e) => e);
-    expect(err.status).toBe(404);
-  });
-
-  it("maps an SDK failure to 409", async () => {
-    const ch = channel();
-    const log = newLog();
-    const failing = {
-      reply: async () => {
-        throw new Error("form already answered");
-      },
-      cancel: async () => {},
-    };
-    const sessions = makeSessions(fakeHost(ch.iterate, log, failing));
-    const sse = await open(sessions);
-    ch.push(formCreated());
-    await tick();
-    const err = await sessions.replyForm("alice", "ses_1", "frm_1", { q0: "README.md" }).catch((e) => e);
-    expect(err.status).toBe(409);
-    ch.push({ type: "session.execution.succeeded", data: { sessionID: "ses_1" } });
-    ch.close();
-    await collect(sse.body);
+    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
   });
 });
 

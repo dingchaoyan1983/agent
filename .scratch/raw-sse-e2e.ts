@@ -8,6 +8,7 @@ import { buildWorkspaceConfig } from "../src/workspace.ts";
 import { openStore } from "../src/store.ts";
 import { createOAuth } from "../src/oauth.ts";
 import { createSessions } from "../src/sessions.ts";
+import { createForms } from "../src/forms.ts";
 
 const dir = await mkdtemp(join(tmpdir(), "bv-raw-"));
 await writeFile(join(dir, "opencode.jsonc"), JSON.stringify(buildWorkspaceConfig([])));
@@ -16,10 +17,12 @@ await mkdir(join(dir, ".agents", "skills"), { recursive: true });
 const host = await createHost({ isolatedHome: join(dir, "home"), providers });
 const store = openStore(":memory:");
 const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
+const forms = createForms({ host });
 const sessions = createSessions({
   host,
   store,
   oauth,
+    forms,
   model: { providerID: process.env.MODEL_PROVIDER!, id: process.env.MODEL_ID! },
   directoryOf: () => dir,
 });

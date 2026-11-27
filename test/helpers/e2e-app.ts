@@ -8,6 +8,7 @@ import { openStore } from "../../src/store.ts";
 import { createOAuth } from "../../src/oauth.ts";
 import { createWorkspaces } from "../../src/workspace.ts";
 import { createSessions } from "../../src/sessions.ts";
+import { createForms } from "../../src/forms.ts";
 import { createApp } from "../../src/app.ts";
 
 export type Parsed = { type: string; data?: any };
@@ -63,10 +64,12 @@ export async function startE2eApp() {
   const store = openStore(":memory:");
   const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
   const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
+  const forms = createForms({ host });
   const sessions = createSessions({
     host,
     store,
     oauth,
+    forms,
     model,
     directoryOf: (userId) => store.getWorkspace(userId),
   });
@@ -75,6 +78,7 @@ export async function startE2eApp() {
     workspaces,
     oauth,
     sessions,
+    forms,
   });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));

@@ -2,7 +2,7 @@ import type { Host } from "./host.ts";
 import type { Store } from "./store.ts";
 import type { createOAuth } from "./oauth.ts";
 import { openSse } from "./sse.ts";
-import { FormError, formApi, validateAnswer, type FormField } from "./forms.ts";
+import type { Forms } from "./forms.ts";
 
 type OAuth = ReturnType<typeof createOAuth>;
 
@@ -20,11 +20,11 @@ export function createSessions(deps: {
   host: Host;
   store: Store;
   oauth: OAuth;
+  forms: Pick<Forms, "observe" | "clear">;
   model: { providerID: string; id: string };
   directoryOf: (userId: string) => string | undefined;
 }) {
   const runningSessions = new Set<string>();
-  const forms = new Map<string, { sessionId: string; userId: string; fields: FormField[] }>();
 
   const missingAuth = async (userId: string) => {
     const out: string[] = [];
@@ -46,14 +46,6 @@ export function createSessions(deps: {
     }
   };
 
-  const pendingForm = (userId: string, sessionId: string, formId: string) => {
-    const entry = forms.get(formId);
-    if (!entry || entry.sessionId !== sessionId || entry.userId !== userId) {
-      throw new FormError(404, "表单不存在或已结束");
-    }
-    return entry;
-  };
-
   const startRun = (userId: string, sessionId: string, text: string, signal: AbortSignal) => {
     const directory = deps.directoryOf(userId)!;
     const sse = openSse();
@@ -70,11 +62,7 @@ export function createSessions(deps: {
             const { value: event, done } = await events.next();
             if (done) break;
             if (sessionOf(event) !== sessionId) continue;
-            if (event.type === "form.created") {
-              forms.set(event.data.form.id, { sessionId, userId, fields: event.data.form.fields });
-            } else if (event.type === "form.replied" || event.type === "form.cancelled") {
-              forms.delete(event.data.id);
-            }
+            deps.forms.observe(event, { userId, sessionId });
             sse.send(event);
             if (TERMINAL.has(event.type)) {
               terminated = true;
@@ -88,7 +76,7 @@ export function createSessions(deps: {
         console.error("prompt failed:", err);
       } finally {
         local.abort();
-        for (const [id, entry] of forms) if (entry.sessionId === sessionId) forms.delete(id);
+        deps.forms.clear(sessionId);
         if (signal.aborted && !terminated) {
           await deps.host.session
             .interrupt({ sessionID: sessionId })
@@ -128,27 +116,5 @@ export function createSessions(deps: {
     },
 
     send,
-
-    async replyForm(userId: string, sessionId: string, formId: string, answer: unknown): Promise<void> {
-      const entry = pendingForm(userId, sessionId, formId);
-      const parsed = validateAnswer(entry.fields, answer);
-      if (!parsed.success) throw new FormError(400, "答案不符合表单定义");
-      try {
-        await formApi(deps.host).reply({ sessionID: sessionId, formID: formId, answer: parsed.data });
-      } catch (err) {
-        console.error("form reply failed:", err);
-        throw new FormError(409, "表单已失效或已被处理");
-      }
-    },
-
-    async cancelForm(userId: string, sessionId: string, formId: string, message?: string): Promise<void> {
-      pendingForm(userId, sessionId, formId);
-      try {
-        await formApi(deps.host).cancel({ sessionID: sessionId, formID: formId, message });
-      } catch (err) {
-        console.error("form cancel failed:", err);
-        throw new FormError(409, "表单已失效或已被处理");
-      }
-    },
   };
 }

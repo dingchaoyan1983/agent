@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { Readable } from "node:stream";
 import { createApp } from "./app.ts";
-import { FormError } from "./forms.ts";
+import type { FormResult } from "./forms.ts";
 import type { SendResult } from "./sessions.ts";
 
 const sessionsStub = (over: Record<string, unknown> = {}) => ({
@@ -13,8 +13,17 @@ const sessionsStub = (over: Record<string, unknown> = {}) => ({
       body: Readable.from(["data: {}\n\n"]) as any,
     },
   }),
-  replyForm: async () => {},
-  cancelForm: async () => {},
+  ...over,
+});
+
+const recording = (calls: unknown[]) => async (...args: unknown[]): Promise<FormResult> => {
+  calls.push(args);
+  return { kind: "ok" };
+};
+
+const formsStub = (over: Record<string, unknown> = {}) => ({
+  reply: async (): Promise<FormResult> => ({ kind: "ok" }),
+  cancel: async (): Promise<FormResult> => ({ kind: "ok" }),
   ...over,
 });
 
@@ -28,6 +37,7 @@ const deps = (over: Partial<Parameters<typeof createApp>[0]> = {}) =>
       accessToken: async () => "AT",
     },
     sessions: sessionsStub(),
+    forms: formsStub(),
     ...over,
   }) as unknown as Parameters<typeof createApp>[0];
 
@@ -117,43 +127,45 @@ describe("routes", () => {
     });
   });
 
-  it("forwards a form reply to the service and returns 204", async () => {
+  it("forwards a Form reply to the forms module and returns 204", async () => {
     const calls: unknown[] = [];
-    const sessions = sessionsStub({ replyForm: async (...args: unknown[]) => void calls.push(args) });
-    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+    const forms = formsStub({ reply: recording(calls) });
+    await withServer(createApp(deps({ forms } as any)), async (base) => {
       const res = await postJson(base, "/sessions/ses_1/forms/frm_1/reply", { answer: { q0: "README.md" } });
       expect(res.status).toBe(204);
       expect(calls).toEqual([["alice", "ses_1", "frm_1", { q0: "README.md" }]]);
     });
   });
 
-  it("returns 400 for a reply without an answer object, without calling the service", async () => {
+  it("returns 400 for a reply without an answer object, without calling the forms module", async () => {
     const calls: unknown[] = [];
-    const sessions = sessionsStub({ replyForm: async (...args: unknown[]) => void calls.push(args) });
-    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+    const forms = formsStub({ reply: recording(calls) });
+    await withServer(createApp(deps({ forms } as any)), async (base) => {
       const res = await postJson(base, "/sessions/ses_1/forms/frm_1/reply", { answer: "x" });
       expect(res.status).toBe(400);
       expect(calls).toEqual([]);
     });
   });
 
-  it("maps a FormError from the service to its status", async () => {
-    const sessions = sessionsStub({
-      replyForm: async () => {
-        throw new FormError(404, "表单不存在或已结束");
-      },
-    });
-    await withServer(createApp(deps({ sessions } as any)), async (base) => {
-      const res = await postJson(base, "/sessions/ses_1/forms/frm_x/reply", { answer: { q0: "a" } });
-      expect(res.status).toBe(404);
-      expect(await res.json()).toEqual({ error: "表单不存在或已结束" });
+  it.each([
+    [{ kind: "not-found" }, 404, { error: "表单不存在或已结束" }],
+    [{ kind: "invalid-answer" }, 400, { error: "答案不符合表单定义" }],
+    [{ kind: "conflict" }, 409, { error: "表单已失效或已被处理" }],
+  ])("maps the Form result %j to status %i for reply and cancel", async (result, status, body) => {
+    const forms = formsStub({ reply: async () => result, cancel: async () => result });
+    await withServer(createApp(deps({ forms } as any)), async (base) => {
+      for (const action of ["reply", "cancel"]) {
+        const res = await postJson(base, `/sessions/ses_1/forms/frm_1/${action}`, { answer: { q0: "a" } });
+        expect(res.status).toBe(status);
+        expect(await res.json()).toEqual(body);
+      }
     });
   });
 
-  it("forwards a form cancel with an optional message and returns 204", async () => {
+  it("forwards a Form cancel with an optional message and returns 204", async () => {
     const calls: unknown[] = [];
-    const sessions = sessionsStub({ cancelForm: async (...args: unknown[]) => void calls.push(args) });
-    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+    const forms = formsStub({ cancel: recording(calls) });
+    await withServer(createApp(deps({ forms } as any)), async (base) => {
       const res = await postJson(base, "/sessions/ses_1/forms/frm_1/cancel", { message: "不需要了" });
       expect(res.status).toBe(204);
       expect(calls).toEqual([["alice", "ses_1", "frm_1", "不需要了"]]);

@@ -1,14 +1,30 @@
-import Koa from "koa";
+import Koa, { type Context } from "koa";
 import Router from "@koa/router";
 import bodyParser from "koa-bodyparser";
 import { z } from "zod";
 import { requireUser, type Verify } from "./auth.ts";
-import { FormError } from "./forms.ts";
+import type { Forms, FormResult } from "./forms.ts";
 import type { SendResult } from "./sessions.ts";
 
 const MessageBody = z.object({ text: z.string().min(1) });
 const FormReplyBody = z.object({ answer: z.record(z.string(), z.unknown()) });
 const FormCancelBody = z.object({ message: z.string().optional() });
+
+const FORM_FAILURES = {
+  "not-found": { status: 404, error: "表单不存在或已结束" },
+  "invalid-answer": { status: 400, error: "答案不符合表单定义" },
+  conflict: { status: 409, error: "表单已失效或已被处理" },
+} as const;
+
+const respondForm = (ctx: Context, result: FormResult) => {
+  if (result.kind === "ok") {
+    ctx.status = 204;
+    return;
+  }
+  const failure = FORM_FAILURES[result.kind];
+  ctx.status = failure.status;
+  ctx.body = { error: failure.error };
+};
 
 export function createApp(deps: {
   verify: Verify;
@@ -21,9 +37,8 @@ export function createApp(deps: {
   sessions: {
     create(userId: string): Promise<string>;
     send(userId: string, sessionId: string, text: string, signal: AbortSignal): Promise<SendResult>;
-    replyForm(userId: string, sessionId: string, formId: string, answer: unknown): Promise<void>;
-    cancelForm(userId: string, sessionId: string, formId: string, message?: string): Promise<void>;
   };
+  forms: Pick<Forms, "reply" | "cancel">;
 }) {
   const app = new Koa();
   const router = new Router();
@@ -90,14 +105,7 @@ export function createApp(deps: {
       ctx.body = { error: "answer is required" };
       return;
     }
-    try {
-      await deps.sessions.replyForm(ctx.state.userId, ctx.params.id, ctx.params.formId, parsed.data.answer);
-      ctx.status = 204;
-    } catch (err) {
-      if (!(err instanceof FormError)) throw err;
-      ctx.status = err.status;
-      ctx.body = { error: err.message };
-    }
+    respondForm(ctx, await deps.forms.reply(ctx.state.userId, ctx.params.id, ctx.params.formId, parsed.data.answer));
   });
 
   router.post("/sessions/:id/forms/:formId/cancel", auth, async (ctx) => {
@@ -107,14 +115,7 @@ export function createApp(deps: {
       ctx.body = { error: "invalid cancel body" };
       return;
     }
-    try {
-      await deps.sessions.cancelForm(ctx.state.userId, ctx.params.id, ctx.params.formId, parsed.data.message);
-      ctx.status = 204;
-    } catch (err) {
-      if (!(err instanceof FormError)) throw err;
-      ctx.status = err.status;
-      ctx.body = { error: err.message };
-    }
+    respondForm(ctx, await deps.forms.cancel(ctx.state.userId, ctx.params.id, ctx.params.formId, parsed.data.message));
   });
 
   app.use(bodyParser());
