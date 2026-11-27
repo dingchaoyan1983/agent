@@ -15,6 +15,8 @@ const sessionsStub = (over: Record<string, unknown> = {}) => ({
   }),
   history: async () => ({ kind: "ok", page: { data: [{ type: "user", text: "hi" }], cursor: {} } }),
   interrupt: async () => ({ kind: "interrupted" }),
+  list: async () => ({ kind: "ok", page: { data: [], cursor: {} } }),
+  remove: async () => ({ kind: "done" }),
   ...over,
 });
 
@@ -242,6 +244,78 @@ describe("routes", () => {
         headers: { cookie: "admin-token=good" },
       });
       expect(res.status).toBe(404);
+    });
+  });
+});
+
+describe("session list and delete routes", () => {
+  const cookie = { cookie: "admin-token=good" };
+
+  it("lists the user's sessions with defaults", async () => {
+    const calls: unknown[][] = [];
+    const sessions = sessionsStub({
+      list: async (...args: unknown[]) => (calls.push(args), { kind: "ok", page: { data: [], cursor: {} } }),
+    });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions`, { headers: cookie });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ data: [], cursor: {} });
+      expect(calls).toEqual([["alice", { limit: 20, cursor: undefined, search: undefined, archived: false }]]);
+    });
+  });
+
+  it("clamps limit and parses search and archived", async () => {
+    const calls: unknown[][] = [];
+    const sessions = sessionsStub({
+      list: async (...args: unknown[]) => (calls.push(args), { kind: "ok", page: { data: [], cursor: {} } }),
+    });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      await fetch(`${base}/sessions?limit=500&search=abc&archived=true&cursor=c1`, { headers: cookie });
+      expect(calls).toEqual([["alice", { limit: 200, cursor: "c1", search: "abc", archived: true }]]);
+    });
+  });
+
+  it("maps an invalid cursor to 400", async () => {
+    const sessions = sessionsStub({
+      list: async () => {
+        const err = new Error("Invalid cursor");
+        err.name = "InvalidCursorError";
+        throw err;
+      },
+    });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions?cursor=bad`, { headers: cookie });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "invalid cursor" });
+    });
+  });
+
+  it("deletes a session and returns 204", async () => {
+    const calls: unknown[][] = [];
+    const sessions = sessionsStub({ remove: async (...args: unknown[]) => (calls.push(args), { kind: "done" }) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_1`, { method: "DELETE", headers: cookie });
+      expect(res.status).toBe(204);
+      expect(calls).toEqual([["alice", "ses_1"]]);
+    });
+  });
+
+  it("maps a busy session to 409 and a host failure to 502", async () => {    const busy = sessionsStub({ remove: async () => ({ kind: "busy" }) });
+    await withServer(createApp(deps({ sessions: busy } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_1`, { method: "DELETE", headers: cookie });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "session is busy" });
+    });
+
+    const broken = sessionsStub({
+      remove: async () => {
+        throw new Error("boom");
+      },
+    });
+    await withServer(createApp(deps({ sessions: broken } as any)), async (base) => {
+      const res = await fetch(`${base}/sessions/ses_1`, { method: "DELETE", headers: cookie });
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ error: "delete failed" });
     });
   });
 });

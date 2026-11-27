@@ -4,21 +4,21 @@ import { createForms, type Forms } from "./forms.ts";
 import type { McpAccess, McpResult } from "./mcp.ts";
 import { createFakeHost, type FakeHost } from "../test/helpers/fake-host.ts";
 
-const fakeStore = { saveSession: () => {}, sessionOwner: () => "alice" };
 const ready = { kind: "ready" } as const;
 
 const makeSessions = (
   fake: FakeHost,
-  over: { store?: object; mcp?: Pick<McpAccess, "prepare">; forms?: Pick<Forms, "observe" | "clear"> } = {},
+  over: { mcp?: Pick<McpAccess, "prepare">; forms?: Pick<Forms, "observe" | "clear"> } = {},
 ) =>
   createSessions({
     host: fake.host,
-    store: { ...fakeStore, ...over.store } as any,
     mcp: over.mcp ?? { prepare: async () => ready },
     forms: over.forms ?? createForms({ host: fake.host }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
   });
+
+const foreign = () => createFakeHost({ session: { id: "ses_1", location: { directory: "/ws/bob" } } });
 
 const sseOf = (result: SendResult) => {
   if (result.kind !== "started") throw new Error(`expected started, got ${result.kind}`);
@@ -59,13 +59,24 @@ describe("sessionOf", () => {
 });
 
 describe("create", () => {
-  it("creates the Session in the user's Workspace and records its owner", async () => {
+  it("creates the Session in the user's Workspace", async () => {
     const fake = createFakeHost();
-    const saved: unknown[][] = [];
-    const sessions = makeSessions(fake, { store: { saveSession: (...args: unknown[]) => saved.push(args) } });
+    const sessions = makeSessions(fake);
     expect(await sessions.create("alice")).toBe("ses_1");
-    expect(fake.log.created).toEqual([{ directory: "/ws/alice", title: "chat", model: { providerID: "p", id: "m" } }]);
-    expect(saved).toEqual([["ses_1", "alice"]]);
+    expect(fake.log.created).toEqual([{ directory: "/ws/alice", model: { providerID: "p", id: "m" } }]);
+  });
+
+  it("refuses to create without a provisioned Workspace", async () => {
+    const fake = createFakeHost();
+    const sessions = createSessions({
+      host: fake.host,
+      mcp: { prepare: async () => ready },
+      forms: createForms({ host: fake.host }),
+      model: { providerID: "p", id: "m" },
+      directoryOf: () => undefined,
+    });
+    await expect(sessions.create("alice")).rejects.toThrow("请先初始化 Workspace");
+    expect(fake.log.created).toEqual([]);
   });
 });
 
@@ -162,9 +173,9 @@ describe("send", () => {
   };
 
   it("returns not-found for a session owned by someone else, without prompting or preparing MCP", async () => {
-    const fake = createFakeHost();
+    const fake = foreign();
     const { calls, mcp } = recordingMcp();
-    const sessions = makeSessions(fake, { store: { sessionOwner: () => "bob" }, mcp });
+    const sessions = makeSessions(fake, { mcp });
     expect(await send(sessions)).toEqual({ kind: "not-found" });
     expect(fake.log.prompts).toEqual([]);
     expect(calls).toEqual([]);
@@ -267,8 +278,8 @@ describe("history", () => {
   });
 
   it("rejects another user's session without querying the host", async () => {
-    const fake = createFakeHost();
-    const sessions = makeSessions(fake, { store: { sessionOwner: () => "bob" } });
+    const fake = foreign();
+    const sessions = makeSessions(fake);
     expect(await sessions.history("alice", "ses_1", {})).toEqual({ kind: "not-found" });
     expect(fake.log.messageQueries).toEqual([]);
   });
@@ -280,8 +291,118 @@ describe("interrupt", () => {
     const sessions = makeSessions(fake);
     expect(await sessions.interrupt("alice", "ses_1")).toEqual({ kind: "interrupted" });
     expect(fake.log.interrupts).toEqual(["ses_1"]);
-    const other = makeSessions(fake, { store: { sessionOwner: () => "bob" } });
+    const otherHost = foreign();
+    const other = makeSessions(otherHost);
     expect(await other.interrupt("alice", "ses_1")).toEqual({ kind: "not-found" });
-    expect(fake.log.interrupts).toEqual(["ses_1"]);
+    expect(otherHost.log.interrupts).toEqual([]);
+  });
+});
+
+describe("list", () => {
+  it("lists the Workspace's sessions and falls back for an untitled one", async () => {
+    const fake = createFakeHost({
+      sessions: [
+        { id: "ses_1", title: "杭州周末行程规划", time: { created: 1, updated: 2, archived: 5 } },
+        { id: "ses_2", title: "", time: { created: 3, updated: 4 } },
+      ],
+    });
+    expect(await makeSessions(fake).list("alice", { limit: 20, order: "desc" })).toEqual({
+      kind: "ok",
+      page: {
+        data: [
+          { id: "ses_1", title: "杭州周末行程规划", createdAt: 1, updatedAt: 2, archived: 5 },
+          { id: "ses_2", title: "未命名", createdAt: 3, updatedAt: 4, archived: undefined },
+        ],
+        cursor: {},
+      },
+    });
+    expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 20, order: "desc" }]);
+  });
+
+  it("returns an empty page without a Workspace, without querying the host", async () => {
+    const fake = createFakeHost();
+    const sessions = createSessions({
+      host: fake.host,
+      mcp: { prepare: async () => ready },
+      forms: createForms({ host: fake.host }),
+      model: { providerID: "p", id: "m" },
+      directoryOf: () => undefined,
+    });
+    expect(await sessions.list("alice", {})).toEqual({ kind: "ok", page: { data: [], cursor: {} } });
+    expect(fake.log.sessionList).toEqual([]);
+  });
+});
+
+describe("remove", () => {
+  it("deletes the host session for the owner", async () => {
+    const fake = createFakeHost();
+    expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "done" });
+    expect(fake.log.removes).toEqual(["ses_1"]);
+  });
+
+  it("treats another user's session or a missing one as already gone", async () => {
+    const other = foreign();
+    expect(await makeSessions(other).remove("alice", "ses_1")).toEqual({ kind: "done" });
+    expect(other.log.removes).toEqual([]);
+
+    const missing = createFakeHost({ session: "missing" });
+    expect(await makeSessions(missing).remove("alice", "ses_1")).toEqual({ kind: "done" });
+    expect(missing.log.removes).toEqual([]);
+  });
+
+  it("refuses to delete a session with a running Run", async () => {
+    const fake = createFakeHost();
+    const sessions = makeSessions(fake);
+    const open = sseOf(await sessions.send("alice", "ses_1", "hi", new AbortController().signal));
+    expect(await sessions.remove("alice", "ses_1")).toEqual({ kind: "busy" });
+    expect(fake.log.removes).toEqual([]);
+    fake.emit(done);
+    fake.end();
+    await collect(open.body);
+  });
+
+  it("treats a session with a newer busy timestamp as running across restarts", async () => {
+    const fake = createFakeHost({
+      session: {
+        id: "ses_1",
+        location: { directory: "/ws/alice" },
+        time: { created: 1, updated: 2, busy: 3, idle: 2 },
+      },
+    });
+    expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "busy" });
+    expect(fake.log.removes).toEqual([]);
+  });
+
+  it("deletes a finished session whose busy timestamp is older", async () => {
+    const fake = createFakeHost({
+      session: {
+        id: "ses_1",
+        location: { directory: "/ws/alice" },
+        time: { created: 1, updated: 3, busy: 2, idle: 3 },
+      },
+    });
+    expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "done" });
+    expect(fake.log.removes).toEqual(["ses_1"]);
+  });
+
+  it("keeps other host failures visible", async () => {
+    const broken = createFakeHost({ failRemove: true });
+    await expect(makeSessions(broken).remove("alice", "ses_1")).rejects.toThrow("remove boom");
+  });
+
+  it("treats a failed remove as done when the session is already gone", async () => {
+    const fake = createFakeHost();
+    let gets = 0;
+    fake.host.sessions.get = async (id) => {
+      gets += 1;
+      if (gets === 1) return { id, location: { directory: "/ws/alice" }, time: { created: 1, updated: 1 } } as any;
+      const err = new Error("Session not found");
+      err.name = "SessionNotFoundError";
+      throw err;
+    };
+    fake.host.sessions.remove = async () => {
+      throw new Error("drain failed");
+    };
+    expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "done" });
   });
 });

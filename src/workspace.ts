@@ -1,4 +1,5 @@
 import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { McpServer, Store } from "./store.ts";
 
@@ -42,15 +43,24 @@ export function buildWorkspaceConfig(servers: McpServer[]) {
         servers.filter((s) => s.oauth === null).map((s) => [s.name, { type: "remote", url: s.url }]),
       ),
     },
-    tools: Object.fromEntries(DISABLED_TOOLS.map((t) => [t, false])),
   };
 }
 
-export function createWorkspaces(deps: { store: Store; rootDir: string; skillsDir: string }) {
+export function createWorkspaces(deps: { store: Pick<Store, "listMcpServers">; rootDir: string; skillsDir: string }) {
+  const directoryFor = (userId: string) => {
+    if (!isSafeUserId(userId)) throw new Error("非法的用户 ID");
+    return join(deps.rootDir, userId);
+  };
+
   return {
+    directoryFor,
+    existingDirectoryFor: (userId: string) => {
+      const directory = directoryFor(userId);
+      return existsSync(directory) ? directory : undefined;
+    },
+
     async provision(userId: string): Promise<{ directory: string }> {
-      if (!isSafeUserId(userId)) throw new Error("非法的用户 ID");
-      const directory = join(deps.rootDir, userId);
+      const directory = directoryFor(userId);
       await mkdir(directory, { recursive: true });
 
       await writeFile(
@@ -66,7 +76,6 @@ export function createWorkspaces(deps: { store: Store; rootDir: string; skillsDi
           cp(join(deps.skillsDir, e.name), join(directory, ".agents", "skills", e.name), { recursive: true, force: true }),
         ),
       );
-      deps.store.saveWorkspace(userId, directory);
       return { directory };
     },
   };

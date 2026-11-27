@@ -1,10 +1,16 @@
-import type { Host, HostEvent, MessageQuery } from "./host.ts";
-import type { Store } from "./store.ts";
+import type { Host, HostEvent, MessageQuery, SessionQuery } from "./host.ts";
 import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
 import type { Forms } from "./forms.ts";
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
+
+const sessionMissing = (err: unknown) =>
+  (err as { name?: string })?.name?.includes("SessionNotFound") || String(err).includes("SessionNotFound");
+
+const isRunning = (session: { time: { busy?: number; idle?: number } }) =>
+  session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle);
+// shortcut: a crash that leaves busy without idle keeps the session at 409 until the SDK settles it; add a staleness threshold if that shows up.
 
 export const sessionOf = (event: HostEvent): string | undefined => event.data?.sessionID ?? event.data?.form?.sessionID;
 
@@ -17,13 +23,24 @@ export type SendResult =
 
 export function createSessions(deps: {
   host: Pick<Host, "events" | "sessions" | "messages">;
-  store: Pick<Store, "sessionOwner" | "saveSession">;
   mcp: Pick<McpAccess, "prepare">;
   forms: Pick<Forms, "observe" | "clear">;
   model: { providerID: string; id: string };
   directoryOf: (userId: string) => string | undefined;
 }) {
   const runningSessions = new Set<string>();
+
+  const owned = async (userId: string, sessionId: string) => {
+    const directory = deps.directoryOf(userId);
+    if (!directory) return undefined;
+    try {
+      const session = await deps.host.sessions.get(sessionId);
+      return session.location.directory === directory ? session : undefined;
+    } catch (err) {
+      if (sessionMissing(err)) return undefined;
+      throw err;
+    }
+  };
 
   const startRun = (userId: string, sessionId: string, text: string, signal: AbortSignal) => {
     const sse = openSse();
@@ -66,12 +83,13 @@ export function createSessions(deps: {
 
   // shortcut: in-process lock, valid for a single gateway instance (ADR-0001); use a shared lock if the gateway is ever scaled out.
   const send = async (userId: string, sessionId: string, text: string, signal: AbortSignal): Promise<SendResult> => {
-    if (deps.store.sessionOwner(sessionId) !== userId) return { kind: "not-found" };
+    const session = await owned(userId, sessionId);
+    if (!session) return { kind: "not-found" };
     if (runningSessions.has(sessionId)) return { kind: "busy" };
     runningSessions.add(sessionId);
     let streaming = false;
     try {
-      const mcp = await deps.mcp.prepare(userId, deps.directoryOf(userId)!);
+      const mcp = await deps.mcp.prepare(userId, session.location.directory);
       if (mcp.kind === "auth-required") return { kind: "auth-required", servers: mcp.servers };
       if (mcp.kind === "unavailable") return { kind: "mcp-unavailable", servers: mcp.servers };
       const sse = startRun(userId, sessionId, text, signal);
@@ -86,21 +104,46 @@ export function createSessions(deps: {
     async create(userId: string): Promise<string> {
       const directory = deps.directoryOf(userId);
       if (!directory) throw new Error("请先初始化 Workspace");
-      const session = await deps.host.sessions.create({ directory, title: "chat", model: deps.model });
-      deps.store.saveSession(session.id, userId);
+      const session = await deps.host.sessions.create({ directory, model: deps.model });
       return session.id;
     },
 
     send,
 
+    async list(userId: string, query: SessionQuery) {
+      const directory = deps.directoryOf(userId);
+      if (!directory) return { kind: "ok" as const, page: { data: [], cursor: {} } };
+      const page = await deps.host.sessions.list({ directory, ...query });
+      const data = page.data.map((s) => ({
+        id: s.id,
+        title: s.title || "未命名",
+        createdAt: s.time.created,
+        updatedAt: s.time.updated,
+        archived: s.time.archived,
+      }));
+      return { kind: "ok" as const, page: { data, cursor: page.cursor } };
+    },
+
+    async remove(userId: string, sessionId: string) {
+      const session = await owned(userId, sessionId);
+      if (!session) return { kind: "done" as const };
+      if (runningSessions.has(sessionId) || isRunning(session)) return { kind: "busy" as const };
+      try {
+        await deps.host.sessions.remove(sessionId);
+      } catch (err) {
+        if (await owned(userId, sessionId)) throw err;
+      }
+      return { kind: "done" as const };
+    },
+
     async history(userId: string, sessionId: string, query: MessageQuery) {
-      if (deps.store.sessionOwner(sessionId) !== userId) return { kind: "not-found" as const };
+      if (!(await owned(userId, sessionId))) return { kind: "not-found" as const };
       const page = await deps.host.messages.list({ sessionId, ...query });
       return { kind: "ok" as const, page };
     },
 
     async interrupt(userId: string, sessionId: string) {
-      if (deps.store.sessionOwner(sessionId) !== userId) return { kind: "not-found" as const };
+      if (!(await owned(userId, sessionId))) return { kind: "not-found" as const };
       await deps.host.sessions.interrupt(sessionId);
       return { kind: "interrupted" as const };
     },

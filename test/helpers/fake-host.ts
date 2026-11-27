@@ -6,6 +6,14 @@ export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
   failForms?: boolean;
   messages?: unknown[];
+  sessions?: unknown[];
+  session?: {
+    id: string;
+    title?: string;
+    location: { directory: string };
+    time?: { created: number; updated: number; busy?: number; idle?: number; archived?: number };
+  } | "missing";
+  failRemove?: boolean;
 };
 
 export function createFakeHost(options: FakeHostOptions = {}) {
@@ -17,6 +25,9 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     cancels: [] as unknown[],
     connects: [] as unknown[],
     messageQueries: [] as unknown[],
+    sessionList: [] as unknown[],
+    sessionGet: [] as string[],
+    removes: [] as string[],
   };
   const queue: HostEvent[] = [];
   let ended = false;
@@ -57,6 +68,27 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       },
       prompt: async (input) => void log.prompts.push(input),
       interrupt: async (sessionId) => void log.interrupts.push(sessionId),
+      list: async (input) => {
+        log.sessionList.push(input);
+        return { data: (options.sessions ?? []) as any[], cursor: {} };
+      },
+      get: async (sessionId) => {
+        log.sessionGet.push(sessionId);
+        if (options.session === "missing") {
+          const err = new Error("Session not found");
+          err.name = "SessionNotFoundError";
+          throw err;
+        }
+        return (options.session ?? {
+          id: sessionId,
+          location: { directory: "/ws/alice" },
+          time: { created: 1, updated: 1 },
+        }) as any;
+      },
+      remove: async (sessionId) => {
+        if (options.failRemove) throw new Error("remove boom");
+        log.removes.push(sessionId);
+      },
     },
     forms: {
       reply: async (input) => {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { createHost, type Host } from "../src/host.ts";
 import { providers } from "../src/providers.ts";
 import { openStore, type Store } from "../src/store.ts";
-import { createWorkspaces } from "../src/workspace.ts";
+import { createWorkspaces, DISABLED_TOOLS } from "../src/workspace.ts";
 import { model } from "./helpers/e2e-app.ts";
 import { startFakeModel } from "./fixtures/fake-model.ts";
 
@@ -32,7 +32,7 @@ describe.skipIf(process.env.E2E !== "1")("tools visible to the model", () => {
       ...providers,
       dmxapi: { ...providers.dmxapi, settings: { baseURL: fakeModel.baseURL, apiKey: "fake-key" } },
     };
-    host = await createHost({ isolatedHome: join(root, "home"), providers: fakeProviders });
+    host = await createHost({ isolatedHome: join(root, "home"), providers: fakeProviders, tools: DISABLED_TOOLS });
     store = openStore(":memory:");
     workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
   }, 60_000);

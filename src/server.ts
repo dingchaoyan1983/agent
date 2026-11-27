@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { loadConfig } from "./config.ts";
 import { openStore } from "./store.ts";
 import { createVerifier } from "./auth.ts";
-import { createWorkspaces } from "./workspace.ts";
+import { createWorkspaces, DISABLED_TOOLS } from "./workspace.ts";
 import { createOAuth } from "./oauth.ts";
 import { createHost } from "./host.ts";
 import { providers } from "./providers.ts";
@@ -21,6 +21,7 @@ const host = await createHost({
   databasePath: join(dataDir, "sessions.db"),
   isolatedHome: join(dataDir, "host-home"),
   providers,
+  tools: DISABLED_TOOLS,
 });
 const oauth = createOAuth({
   store,
@@ -36,11 +37,10 @@ const forms = createForms({ host });
 const mcp = createMcpAccess({ host, store, oauth });
 const sessions = createSessions({
   host,
-  store,
   mcp,
   forms,
   model: { providerID: config.MODEL_PROVIDER, id: config.MODEL_ID },
-  directoryOf: (userId) => store.getWorkspace(userId),
+  directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
 });
 
 const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions, forms });

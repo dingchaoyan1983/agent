@@ -15,6 +15,9 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
     connect: [] as any[],
     list: [] as any[],
     messages: [] as any[],
+    sessionList: [] as any[],
+    sessionGet: [] as any[],
+    sessionRemove: [] as any[],
     close: 0,
   };
   const status: Status = o.status === undefined ? { status: "connected" } : o.status;
@@ -39,6 +42,17 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
     session: {
       interrupt: async (input: any) => {
         calls.interrupt.push(input);
+      },
+      list: async (input: any) => {
+        calls.sessionList.push(input);
+        return sessionPage;
+      },
+      get: async (input: any) => {
+        calls.sessionGet.push(input);
+        return sessionPage.data[0];
+      },
+      remove: async (input: any) => {
+        calls.sessionRemove.push(input);
       },
       form: {
         reply: async (input: any) => {
@@ -80,6 +94,10 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
 const connectInput = { directory: "/ws/alice", server: "s", url: "http://s.local/mcp", token: "tok" };
 const location = { directory: "/ws/alice" };
 const messagePage = { data: [{ type: "user" }], cursor: { previous: "p1" } };
+const sessionPage = {
+  data: [{ id: "ses_1", title: "会话", location: { directory: "/ws/alice" }, time: { created: 1, updated: 2 } }],
+  cursor: {},
+};
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -174,5 +192,27 @@ describe("adaptSdk", () => {
     const { calls, host } = stub();
     await host.messages.list({ sessionId: "ses_1", cursor: "p1" });
     expect(calls.messages).toEqual([{ sessionID: "ses_1", limit: undefined, order: undefined, cursor: "p1", type: undefined }]);
+  });
+
+  it("creates a session without a title so the SDK can name it", async () => {
+    const { calls, host } = stub();
+    await host.sessions.create({ directory: "/ws/alice", model: { providerID: "p", id: "m" } });
+    expect(calls.create).toEqual([{ location, title: undefined, model: { providerID: "p", id: "m" } }]);
+  });
+
+  it("lists sessions scoped to the directory and forwards the filters", async () => {
+    const { calls, host } = stub();
+    expect(await host.sessions.list({ directory: "/ws/alice", limit: 20, order: "desc", archived: false })).toBe(sessionPage);
+    expect(calls.sessionList).toEqual([
+      { directory: "/ws/alice", limit: 20, order: "desc", search: undefined, archived: false, cursor: undefined },
+    ]);
+  });
+
+  it("maps get and remove to the SDK session calls", async () => {
+    const { calls, host } = stub();
+    expect((await host.sessions.get("ses_1")).location.directory).toBe("/ws/alice");
+    await host.sessions.remove("ses_1");
+    expect(calls.sessionGet).toEqual([{ sessionID: "ses_1" }]);
+    expect(calls.sessionRemove).toEqual([{ sessionID: "ses_1" }]);
   });
 });

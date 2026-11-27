@@ -43,6 +43,11 @@ export function createApp(deps: {
       query: { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: string },
     ): Promise<{ kind: "not-found" } | { kind: "ok"; page: unknown }>;
     interrupt(userId: string, sessionId: string): Promise<{ kind: "not-found" } | { kind: "interrupted" }>;
+    list(
+      userId: string,
+      query: { limit?: number; cursor?: string; search?: string; archived?: boolean },
+    ): Promise<{ kind: "ok"; page: unknown }>;
+    remove(userId: string, sessionId: string): Promise<{ kind: "done" } | { kind: "busy" }>;
   };
   forms: Pick<Forms, "reply" | "cancel">;
 }) {
@@ -71,6 +76,26 @@ export function createApp(deps: {
       console.error("oauth callback failed:", err);
       ctx.status = 400;
       ctx.body = { error: "授权失败，请重新发起授权" };
+    }
+  });
+
+  router.get("/sessions", auth, async (ctx) => {
+    const limit = Number(ctx.query.limit);
+    try {
+      const result = await deps.sessions.list(ctx.state.userId, {
+        limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : 20,
+        cursor: typeof ctx.query.cursor === "string" ? ctx.query.cursor : undefined,
+        search: typeof ctx.query.search === "string" ? ctx.query.search : undefined,
+        archived: ctx.query.archived === "true",
+      });
+      ctx.body = result.page;
+    } catch (err) {
+      if ((err as { name?: string })?.name?.includes("InvalidCursor")) {
+        ctx.status = 400;
+        ctx.body = { error: "invalid cursor" };
+        return;
+      }
+      throw err;
     }
   });
 
@@ -158,6 +183,22 @@ export function createApp(deps: {
       return;
     }
     ctx.status = 204;
+  });
+
+  router.delete("/sessions/:id", auth, async (ctx) => {
+    try {
+      const result = await deps.sessions.remove(ctx.state.userId, ctx.params.id);
+      if (result.kind === "busy") {
+        ctx.status = 409;
+        ctx.body = { error: "session is busy" };
+        return;
+      }
+      ctx.status = 204;
+    } catch (err) {
+      console.error("delete session failed:", err);
+      ctx.status = 502;
+      ctx.body = { error: "delete failed" };
+    }
   });
 
   app.use(bodyParser());

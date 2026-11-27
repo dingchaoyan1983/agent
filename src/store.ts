@@ -8,11 +8,11 @@ export function openStore(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS mcp_servers (name TEXT PRIMARY KEY, url TEXT NOT NULL, oauth_json TEXT);
-    CREATE TABLE IF NOT EXISTS workspaces (user_id TEXT PRIMARY KEY, directory TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS credentials (user_id TEXT NOT NULL, server TEXT NOT NULL, ciphertext TEXT NOT NULL, PRIMARY KEY (user_id, server));
     CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, user_id TEXT NOT NULL, server TEXT NOT NULL, verifier TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY, user_id TEXT NOT NULL);
   `);
+  db.exec("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS workspaces;");
+  // One-time migration: session ownership and workspace paths are derived; old deployments can drop these tables safely.
   const run = (sql: string) => db.prepare(sql);
 
   return {
@@ -31,10 +31,6 @@ export function openStore(path: string) {
           url: r.url as string,
           oauth: r.oauth_json ? (JSON.parse(r.oauth_json as string) as OAuthConfig) : null,
         })),
-    getWorkspace: (userId: string) =>
-      run("SELECT directory FROM workspaces WHERE user_id = ?").get(userId)?.directory as string | undefined,
-    saveWorkspace: (userId: string, directory: string) =>
-      run("INSERT OR REPLACE INTO workspaces (user_id, directory) VALUES (?, ?)").run(userId, directory),
     saveState: (s: PendingState & { state: string }) =>
       run("INSERT INTO oauth_states (state, user_id, server, verifier) VALUES (?, ?, ?, ?)").run(
         s.state,
@@ -58,10 +54,6 @@ export function openStore(path: string) {
         server,
         ciphertext,
       ),
-    saveSession: (sessionId: string, userId: string) =>
-      run("INSERT INTO sessions (session_id, user_id) VALUES (?, ?)").run(sessionId, userId),
-    sessionOwner: (sessionId: string) =>
-      run("SELECT user_id FROM sessions WHERE session_id = ?").get(sessionId)?.user_id as string | undefined,
   };
 }
 

@@ -9,11 +9,12 @@ export type HostOptions = {
   databasePath?: string;
   isolatedHome?: string;
   providers?: Record<string, unknown>;
+  tools?: string[];
   onLog?: (entry: LogEntry) => void;
 };
 
 export async function createSdk(options: HostOptions = {}): Promise<Sdk> {
-  if (options.isolatedHome) await isolate(options.isolatedHome, options.providers ?? {});
+  if (options.isolatedHome) await isolate(options.isolatedHome, options.providers ?? {}, options.tools ?? []);
   const { OpenCode } = await import("@opencode/sdk");
   return OpenCode.create({
     log: {
@@ -31,10 +32,13 @@ export async function createHost(options: HostOptions = {}): Promise<Host> {
   return adaptSdk(await createSdk(options));
 }
 
-async function isolate(home: string, providers: Record<string, unknown>) {
+async function isolate(home: string, providers: Record<string, unknown>, tools: string[]) {
   const configDir = join(home, ".config", "opencode");
   await mkdir(configDir, { recursive: true });
-  await writeFile(join(configDir, "opencode.jsonc"), JSON.stringify({ providers }, null, 2));
+  await writeFile(
+    join(configDir, "opencode.jsonc"),
+    JSON.stringify({ providers, tools: Object.fromEntries(tools.map((tool) => [tool, false])) }, null, 2),
+  );
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.XDG_CONFIG_HOME = join(home, ".config");
@@ -58,13 +62,24 @@ export type MessageType =
   | "system"
   | "user";
 export type MessageQuery = { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: MessageType };
+export type SessionSummary = {
+  id: string;
+  title?: string;
+  location: { directory: string };
+  time: { created: number; updated: number; busy?: number; idle?: number; archived?: number };
+};
+export type SessionPage = { data: SessionSummary[]; cursor: { previous?: string; next?: string } };
+export type SessionQuery = { limit?: number; order?: "asc" | "desc"; search?: string; archived?: boolean; cursor?: string };
 
 export type Host = {
   events(signal: AbortSignal): AsyncIterable<HostEvent>;
   sessions: {
-    create(input: { directory: string; title: string; model: { providerID: string; id: string } }): Promise<{ id: string }>;
+    create(input: { directory: string; title?: string; model: { providerID: string; id: string } }): Promise<{ id: string }>;
     prompt(input: { sessionId: string; text: string }): Promise<void>;
     interrupt(sessionId: string): Promise<void>;
+    list(input: { directory: string } & SessionQuery): Promise<SessionPage>;
+    get(sessionId: string): Promise<SessionSummary>;
+    remove(sessionId: string): Promise<void>;
   };
   forms: {
     reply(input: { sessionId: string; formId: string; answer: Record<string, unknown> }): Promise<void>;
@@ -98,6 +113,22 @@ export function adaptSdk(sdk: Sdk): Host {
       },
       async interrupt(sessionId) {
         await sdk.session.interrupt({ sessionID: sessionId });
+      },
+      async list({ directory, ...query }) {
+        return (await sdk.session.list({
+          directory,
+          limit: query.limit,
+          order: query.order,
+          search: query.search,
+          archived: query.archived,
+          cursor: query.cursor,
+        })) as SessionPage;
+      },
+      async get(sessionId) {
+        return (await sdk.session.get({ sessionID: sessionId })) as SessionSummary;
+      },
+      async remove(sessionId) {
+        await sdk.session.remove({ sessionID: sessionId });
       },
     },
 

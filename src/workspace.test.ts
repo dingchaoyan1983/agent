@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 describe("workspace provisioning", () => {
-  it("writes only public MCP servers and copies skills", async () => {
+  it("writes only public MCP servers, copies skills, and keeps tools out of the workspace", async () => {
     const store = openStore(":memory:");
     store.addMcpServer({ name: "public", url: "http://p", oauth: null });
     store.addMcpServer({
@@ -34,10 +34,10 @@ describe("workspace provisioning", () => {
 
     const config = JSON.parse(await readFile(join(directory, "opencode.jsonc"), "utf8"));
     expect(Object.keys(config.mcp.servers)).toEqual(["public"]);
-    expect(config.tools.edit).toBe(false);
-    expect(config.tools.opencode_worktree_create).toBe(false);
+    expect(config.tools).toBeUndefined();
     expect(await readdir(join(directory, ".agents", "skills"))).toEqual(["demo"]);
-    expect(store.getWorkspace("alice")).toBe(directory);
+    expect(ws.directoryFor("alice")).toBe(directory);
+    expect(ws.existingDirectoryFor("alice")).toBe(directory);
     store.close();
   });
 
@@ -45,5 +45,12 @@ describe("workspace provisioning", () => {
     expect(isSafeUserId("alice")).toBe(true);
     expect(isSafeUserId("../etc")).toBe(false);
     expect(isSafeUserId("a/b")).toBe(false);
+  });
+
+  it("reports no existing directory before provisioning", () => {
+    const store = openStore(":memory:");
+    const ws = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
+    expect(ws.existingDirectoryFor("alice")).toBeUndefined();
+    store.close();
   });
 });
