@@ -78,3 +78,66 @@ form input {
 .diff .del {
   background: #ffebe9;
 }
+
+.app {
+  display: flex;
+  gap: 16px;
+  max-width: 1000px;
+  margin: 0 auto;
+  font-family: system-ui, sans-serif;
+}
+
+.app main {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.sessions {
+  width: 240px;
+  flex: none;
+  max-height: 85vh;
+  overflow-y: auto;
+  border-right: 1px solid #ddd;
+  padding-right: 8px;
+}
+
+.sessions h2 {
+  font-size: 1rem;
+}
+
+.sessions ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.sessions li {
+  display: flex;
+  gap: 4px;
+  align-items: stretch;
+  margin-bottom: 4px;
+}
+
+.sessions li.current .session {
+  font-weight: 600;
+}
+
+.sessions .session {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sessions .session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sessions small {
+  color: #666;
+}

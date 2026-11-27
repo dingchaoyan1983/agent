@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, history, HttpError, interrupt, readEvents, replyForm } from "./api.ts";
+import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -106,5 +106,58 @@ describe("interrupt", () => {
   it("treats a missing session as already stopped", async () => {
     vi.stubGlobal("fetch", async () => Response.json({ error: "not found" }, { status: 404 }));
     await expect(interrupt("ses_x")).resolves.toBeUndefined();
+  });
+});
+
+describe("listSessions", () => {
+  it("requests the newest page and returns it unchanged", async () => {
+    const calls: string[] = [];
+    const page = { data: [{ id: "ses_1", title: "会话", createdAt: 1, updatedAt: 2 }], cursor: { previous: "p1" } };
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return Response.json(page);
+    });
+
+    expect(await listSessions({ limit: 20 })).toEqual(page);
+    expect(calls).toEqual(["/sessions?limit=20"]);
+  });
+
+  it("passes the cursor for older sessions", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(url);
+      return Response.json({ data: [], cursor: {} });
+    });
+
+    await listSessions({ cursor: "p1", limit: 20 });
+    expect(calls).toEqual(["/sessions?limit=20&cursor=p1"]);
+  });
+
+  it("surfaces the gateway error text", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "invalid cursor" }, { status: 400 }));
+    await expect(listSessions()).rejects.toThrow("invalid cursor");
+  });
+});
+
+describe("deleteSession", () => {
+  it("sends DELETE and treats 204 as success", async () => {
+    const calls: { url: string; method?: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      calls.push({ url, method: init.method });
+      return new Response(null, { status: 204 });
+    });
+
+    await deleteSession("ses_1");
+    expect(calls).toEqual([{ url: "/sessions/ses_1", method: "DELETE" }]);
+  });
+
+  it("explains a running session", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "session is busy" }, { status: 409 }));
+    await expect(deleteSession("ses_1")).rejects.toThrow("当前会话正在回复中，请等待或停止");
+  });
+
+  it("explains a host failure", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "delete failed" }, { status: 502 }));
+    await expect(deleteSession("ses_1")).rejects.toThrow("删除失败，请稍后重试");
   });
 });

@@ -1,17 +1,31 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createSession, history, HttpError, interrupt, provisionWorkspace, sendMessage, setAdminToken } from "./api.ts";
+import {
+  createSession,
+  deleteSession,
+  history,
+  HttpError,
+  interrupt,
+  listSessions,
+  provisionWorkspace,
+  sendMessage,
+  setAdminToken,
+  type SessionSummary,
+} from "./api.ts";
 import { FormCard } from "./FormCard.tsx";
 import { applyEvent, finishReply, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
 import { ReplyBody } from "./ReplyView.tsx";
+import { SessionList } from "./SessionList.tsx";
 import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
 // shortcut: one key per browser; a second user on the same browser overwrites it and falls back to a new Session.
 const SESSION_KEY = "bv-agent.playground.session";
 const PAGE = 200;
+const SESSIONS_PAGE = 20;
 const NEAR_BOTTOM_PX = 40;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+const cursorAfter = (data: unknown[], limit: number, previous?: string) => (data.length === limit ? previous ?? null : null);
 
 export function App() {
   const [token, setToken] = useState("");
@@ -22,11 +36,20 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [older, setOlder] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [sessionsCursor, setSessionsCursor] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const abort = useRef<AbortController | null>(null);
   const raw = useRef<unknown[]>([]);
   const sessionRef = useRef<string | null>(null);
   const loadingOlder = useRef(false);
+  const loadingMore = useRef(false);
+  const loadSeq = useRef(0);
+  const refreshSeq = useRef(0);
+  const sessionsRef = useRef<SessionSummary[]>([]);
+  const sessionsCursorRef = useRef<string | null>(null);
+  const removing = useRef(false);
+  const refreshTimer = useRef<number | undefined>(undefined);
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,12 +76,9 @@ export function App() {
       const saved = localStorage.getItem(SESSION_KEY);
       if (saved) {
         try {
-          const page = await history(saved, { limit: PAGE, order: "desc" });
-          remember(saved);
-          raw.current = page.data;
-          setMessages(toMessages(raw.current, true));
-          setOlder(page.data.length === PAGE ? page.cursor.previous ?? null : null);
+          await loadSession(saved);
           setReady(true);
+          void refreshSessions();
           return;
         } catch (err) {
           if (!(err instanceof HttpError && err.status === 404)) throw err;
@@ -70,6 +90,7 @@ export function App() {
       setMessages([]);
       setOlder(null);
       setReady(true);
+      void refreshSessions();
     } catch (err) {
       showError(err);
     }
@@ -79,6 +100,13 @@ export function App() {
     void bootstrap();
   }, []);
 
+  useEffect(() => {
+    sessionsRef.current = sessions;
+    sessionsCursorRef.current = sessionsCursor;
+  }, [sessions, sessionsCursor]);
+
+  useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
+
   const login = async (e: FormEvent) => {
     e.preventDefault();
     setAdminToken(token);
@@ -87,12 +115,14 @@ export function App() {
   };
 
   const newSession = async () => {
+    loadSeq.current += 1;
     setError(null);
     try {
       remember(await createSession());
       raw.current = [];
       setMessages([]);
       setOlder(null);
+      void refreshSessions();
     } catch (err) {
       showError(err);
     }
@@ -107,11 +137,97 @@ export function App() {
       if (sessionRef.current !== id) return;
       raw.current = mergeOlder(raw.current, page.data);
       setMessages(toMessages(raw.current, true));
-      setOlder(page.data.length === PAGE ? page.cursor.previous ?? null : null);
+      setOlder(cursorAfter(page.data, PAGE, page.cursor.previous));
     } catch (err) {
       showError(err);
     } finally {
       loadingOlder.current = false;
+    }
+  };
+
+  const refreshSessions = async () => {
+    const seq = ++refreshSeq.current;
+    try {
+      const limit = Math.min(Math.max(SESSIONS_PAGE, sessionsRef.current.length), 200);
+      const page = await listSessions({ limit });
+      if (seq !== refreshSeq.current) return;
+      setSessions(page.data);
+      const next = cursorAfter(page.data, limit, page.cursor.previous);
+      setSessionsCursor(next ?? (page.data.length > 0 ? sessionsCursorRef.current : null));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const refreshLater = () => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => void refreshSessions(), 2_500);
+  };
+
+  const moreSessions = async () => {
+    if (!sessionsCursor || loadingMore.current) return;
+    const cursor = sessionsCursor;
+    const seq = ++refreshSeq.current;
+    loadingMore.current = true;
+    try {
+      const page = await listSessions({ cursor, limit: SESSIONS_PAGE });
+      if (seq !== refreshSeq.current) return;
+      setSessions((prev) => {
+        const seen = new Set(prev.map((s) => s.id));
+        return [...prev, ...page.data.filter((s) => !seen.has(s.id))];
+      });
+      setSessionsCursor(cursorAfter(page.data, SESSIONS_PAGE, page.cursor.previous));
+    } catch (err) {
+      showError(err);
+    } finally {
+      loadingMore.current = false;
+    }
+  };
+
+  const loadSession = async (id: string) => {
+    const seq = ++loadSeq.current;
+    const page = await history(id, { limit: PAGE, order: "desc" });
+    if (seq !== loadSeq.current) return;
+    remember(id);
+    raw.current = page.data;
+    setMessages(toMessages(raw.current, true));
+    setOlder(cursorAfter(page.data, PAGE, page.cursor.previous));
+  };
+
+  const openSession = async (id: string) => {
+    if (busy || id === sessionId) return;
+    setError(null);
+    try {
+      await loadSession(id);
+    } catch (err) {
+      showError(err);
+      if (err instanceof HttpError && err.status === 404) setSessions((prev) => prev.filter((s) => s.id !== id));
+    }
+  };
+
+  const removeSession = async (session: SessionSummary) => {
+    if (removing.current) return;
+    if (!window.confirm(`删除会话「${session.title || "未命名"}」？`)) return;
+    removing.current = true;
+    try {
+      await deleteSession(session.id);
+      setSessions((prev) => prev.filter((s) => s.id !== session.id));
+      if (session.id === sessionId) {
+        loadSeq.current += 1;
+        sessionRef.current = null;
+        setSessionId(null);
+        localStorage.removeItem(SESSION_KEY);
+        raw.current = [];
+        setMessages([]);
+        setOlder(null);
+        await newSession();
+      } else {
+        void refreshSessions();
+      }
+    } catch (err) {
+      showError(err);
+    } finally {
+      removing.current = false;
     }
   };
 
@@ -138,7 +254,7 @@ export function App() {
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || !sessionId || busy) return;
+    if (!text || !sessionId || busy || removing.current) return;
     const controller = new AbortController();
     abort.current = controller;
     setInput("");
@@ -165,6 +281,8 @@ export function App() {
     } finally {
       abort.current = null;
       setBusy(false);
+      void refreshSessions();
+      refreshLater();
     }
   };
 
@@ -199,8 +317,18 @@ export function App() {
   };
 
   return (
-    <main>
-      <header>
+    <div className="app">
+      <SessionList
+        sessions={sessions}
+        current={sessionId}
+        busy={busy}
+        cursor={sessionsCursor}
+        onOpen={openSession}
+        onDelete={removeSession}
+        onMore={moreSessions}
+      />
+      <main>
+        <header>
         <h1>bv-agent playground</h1>
         <button onClick={newSession} disabled={busy}>
           新建会话
@@ -254,5 +382,6 @@ export function App() {
         )}
       </form>
     </main>
+    </div>
   );
 }

@@ -105,3 +105,30 @@ export async function interrupt(sessionId: string): Promise<void> {
   if (res.status === 404) return;
   if (!res.ok) throw await httpError(res);
 }
+
+export type SessionSummary = { id: string; title: string; createdAt: number; updatedAt: number; archived?: number };
+export type SessionPage = { data: SessionSummary[]; cursor: { previous?: string; next?: string } };
+
+export async function listSessions(query: { limit?: number; cursor?: string } = {}): Promise<SessionPage> {
+  const params = new URLSearchParams();
+  if (query.limit !== undefined) params.set("limit", String(query.limit));
+  if (query.cursor) params.set("cursor", query.cursor);
+  const suffix = params.size ? `?${params}` : "";
+  const res = await fetch(`/sessions${suffix}`);
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
+
+async function deleteError(res: Response): Promise<HttpError> {
+  if (res.status === 409) {
+    const body: FailureBody = await res.json().catch(() => ({}));
+    return new HttpError(409, failureMessage(409, body));
+  }
+  if (res.status === 502) return new HttpError(502, "删除失败，请稍后重试");
+  return formError(res);
+}
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  const res = await fetch(`/sessions/${sessionId}`, { method: "DELETE" });
+  if (!res.ok) throw await deleteError(res);
+}
