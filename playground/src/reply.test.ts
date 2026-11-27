@@ -1,13 +1,50 @@
 import { describe, it, expect } from "vitest";
-import { applyEvent, finishReply, updateLastAgent, type Message, type Reply } from "./reply.ts";
+import { applyEvent, finishReply, toBlocks, updateLastAgent, type Message, type Reply } from "./reply.ts";
 
-const streaming: Reply = { text: "", status: "streaming", forms: [] };
+const streaming: Reply = { parts: [], status: "streaming", forms: [] };
+const delta = (type: string, ordinal: number, text: string) => ({
+  type,
+  data: { assistantMessageID: "msg_1", ordinal, delta: text },
+});
 
 describe("applyEvent", () => {
   it("appends text deltas while streaming", () => {
-    const once = applyEvent(streaming, { type: "session.text.delta", data: { delta: "你" } });
-    const twice = applyEvent(once, { type: "session.text.delta", data: { delta: "好" } });
-    expect(twice).toEqual({ text: "你好", status: "streaming", forms: [] });
+    const once = applyEvent(streaming, delta("session.text.delta", 0, "你"));
+    const twice = applyEvent(once, delta("session.text.delta", 0, "好"));
+    expect(twice).toEqual({ parts: [{ kind: "text", key: "msg_1:0", text: "你好" }], status: "streaming", forms: [] });
+  });
+
+  it("keeps reasoning and text in separate parts, in arrival order", () => {
+    let reply = applyEvent(streaming, delta("session.reasoning.delta", 0, "想一下"));
+    reply = applyEvent(reply, delta("session.text.delta", 1, "好的"));
+    expect(reply.parts).toEqual([
+      { kind: "reasoning", key: "msg_1:0", text: "想一下" },
+      { kind: "text", key: "msg_1:1", text: "好的" },
+    ]);
+  });
+
+  it("adds a running tool on input start and completes it on success", () => {
+    let reply = applyEvent(streaming, { type: "session.tool.input.started", data: { id: "call_1", name: "edit" } });
+    expect(reply.parts).toEqual([{ kind: "tool", id: "call_1", name: "edit", status: "running", patches: [] }]);
+    reply = applyEvent(reply, {
+      type: "session.tool.success",
+      data: {
+        id: "call_1",
+        content: [{ type: "text", text: "Edited a.txt" }],
+        metadata: { files: [{ file: "a.txt", patch: "-hello\n+bye\n" }] },
+      },
+    });
+    expect(reply.parts).toEqual([
+      { kind: "tool", id: "call_1", name: "edit", status: "done", output: "Edited a.txt", patches: ["-hello\n+bye\n"] },
+    ]);
+  });
+
+  it("marks a tool failed with its error message", () => {
+    let reply = applyEvent(streaming, { type: "session.tool.input.started", data: { id: "call_1", name: "write" } });
+    reply = applyEvent(reply, { type: "session.tool.failed", data: { id: "call_1", error: { message: "bad args" } } });
+    expect(reply.parts).toEqual([
+      { kind: "tool", id: "call_1", name: "write", status: "failed", patches: [], error: "bad args" },
+    ]);
   });
 
   it("marks the reply with the terminal event", () => {
@@ -41,14 +78,30 @@ describe("applyEvent", () => {
   });
 });
 
+describe("toBlocks", () => {
+  it("groups consecutive reasoning and tool parts into one work block", () => {
+    const parts = [
+      { kind: "text" as const, key: "0", text: "开始" },
+      { kind: "reasoning" as const, key: "1", text: "想" },
+      { kind: "tool" as const, id: "c", name: "edit", status: "done" as const, patches: [] },
+      { kind: "text" as const, key: "3", text: "结束" },
+    ];
+    expect(toBlocks(parts)).toEqual([
+      { kind: "text", text: "开始" },
+      { kind: "work", parts: [parts[1], parts[2]] },
+      { kind: "text", text: "结束" },
+    ]);
+  });
+});
+
 describe("finishReply", () => {
   it("closes a streaming reply and drops its pending Forms", () => {
-    const open: Reply = { text: "a", status: "streaming", forms: [{ id: "frm_1", fields: [] }] };
-    expect(finishReply(open, "interrupted")).toEqual({ text: "a", status: "interrupted", forms: [] });
+    const open: Reply = { parts: [], status: "streaming", forms: [{ id: "frm_1", fields: [] }] };
+    expect(finishReply(open, "interrupted")).toEqual({ parts: [], status: "interrupted", forms: [] });
   });
 
   it("keeps a reply that already reached a terminal state", () => {
-    const done: Reply = { text: "a", status: "succeeded", forms: [] };
+    const done: Reply = { parts: [], status: "succeeded", forms: [] };
     expect(finishReply(done, "failed")).toBe(done);
   });
 });
@@ -59,8 +112,8 @@ describe("updateLastAgent", () => {
       { role: "user", text: "hi" },
       { role: "agent", reply: streaming },
     ];
-    const next = updateLastAgent(messages, (r) => ({ ...r, text: "x" }));
-    expect(next[1]).toEqual({ role: "agent", reply: { text: "x", status: "streaming", forms: [] } });
+    const next = updateLastAgent(messages, (r) => ({ ...r, status: "failed" }));
+    expect(next[1]).toEqual({ role: "agent", reply: { parts: [], status: "failed", forms: [] } });
     expect(next[0]).toBe(messages[0]);
   });
 

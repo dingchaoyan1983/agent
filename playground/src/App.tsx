@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createSession, history, HttpError, interrupt, provisionWorkspace, sendMessage, setAdminToken } from "./api.ts";
 import { FormCard } from "./FormCard.tsx";
 import { applyEvent, finishReply, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
+import { ReplyBody } from "./ReplyView.tsx";
 import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
 // shortcut: one key per browser; a second user on the same browser overwrites it and falls back to a new Session.
 const SESSION_KEY = "bv-agent.playground.session";
 const PAGE = 200;
+const NEAR_BOTTOM_PX = 40;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -20,10 +22,16 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [older, setOlder] = useState<string | null>(null);
+  const [following, setFollowing] = useState(true);
   const abort = useRef<AbortController | null>(null);
   const raw = useRef<unknown[]>([]);
   const sessionRef = useRef<string | null>(null);
   const loadingOlder = useRef(false);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (following) bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages, following]);
 
   const showError = (err: unknown) => {
     setError(errorText(err));
@@ -115,7 +123,7 @@ export function App() {
         const closed = updateLastAgent(m, (r) => finishReply(r, "interrupted"));
         const last = closed.at(-1);
         return last?.role === "user"
-          ? [...closed, { role: "agent", reply: { text: "", status: "interrupted", forms: [] } }]
+          ? [...closed, { role: "agent", reply: { parts: [], status: "interrupted", forms: [] } }]
           : closed;
       });
       setBusy(false);
@@ -136,10 +144,11 @@ export function App() {
     setInput("");
     setError(null);
     setBusy(true);
+    setFollowing(true);
     setMessages((m) => [
       ...m,
       { role: "user", text },
-      { role: "agent", reply: { text: "", status: "streaming", forms: [] } },
+      { role: "agent", reply: { parts: [], status: "streaming", forms: [] } },
     ]);
     try {
       await sendMessage(sessionId, text, controller.signal, (event) =>
@@ -177,8 +186,17 @@ export function App() {
     );
   }
 
-  const visible = messages.filter((m) => m.role === "user" || m.reply.text !== "" || m.reply.forms.length > 0);
+  const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
   const stranded = !busy && needsInterrupt(messages);
+
+  const onScroll = (el: HTMLElement) => {
+    setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX);
+  };
+
+  const jumpToLatest = () => {
+    setFollowing(true);
+    bottom.current?.scrollIntoView({ block: "end" });
+  };
 
   return (
     <main>
@@ -188,7 +206,7 @@ export function App() {
           新建会话
         </button>
       </header>
-      <section>
+      <section className="transcript" onScroll={(e) => onScroll(e.currentTarget)}>
         {older && (
           <button onClick={loadEarlier} disabled={busy}>
             加载更早的消息
@@ -201,7 +219,7 @@ export function App() {
             </div>
           ) : (
             <div key={i} className="agent">
-              {m.reply.text}
+              <ReplyBody parts={m.reply.parts} />
               {STATUS_LABEL[m.reply.status] && <em>（{STATUS_LABEL[m.reply.status]}）</em>}
               {m.reply.forms.map((f) => (
                 <FormCard key={f.id} form={f} sessionId={sessionId ?? ""} onDone={removeForm} onError={showError} />
@@ -215,7 +233,13 @@ export function App() {
             <button onClick={interruptRun}>停止生成</button>
           </p>
         )}
+        <div ref={bottom} />
       </section>
+      {!following && (
+        <button className="jump" onClick={jumpToLatest}>
+          回到最新
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       <form onSubmit={send}>
         <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy} placeholder="输入消息" />

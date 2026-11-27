@@ -10,7 +10,17 @@ describe("toMessages", () => {
     ];
     expect(toMessages(raw)).toEqual([
       { role: "user", text: "你好" },
-      { role: "agent", reply: { text: "你好", status: "succeeded", forms: [] } },
+      {
+        role: "agent",
+        reply: {
+          parts: [
+            { kind: "text", key: "0", text: "你" },
+            { kind: "text", key: "1", text: "好" },
+          ],
+          status: "succeeded",
+          forms: [],
+        },
+      },
     ]);
   });
 
@@ -20,23 +30,79 @@ describe("toMessages", () => {
       { type: "assistant", content: [{ type: "text", text: "x" }] },
       { type: "idle", outcome },
     ];
-    expect(toMessages(raw).at(-1)).toEqual({ role: "agent", reply: { text: "x", status: outcome, forms: [] } });
+    expect(toMessages(raw).at(-1)).toEqual({
+      role: "agent",
+      reply: { parts: [{ kind: "text", key: "0", text: "x" }], status: outcome, forms: [] },
+    });
   });
 
-  it("ignores tool and reasoning parts but keeps the Run's end marker", () => {
+  it("keeps reasoning and tool parts with their status, output and diff", () => {
     const raw = [
       { type: "user", text: "hi" },
-      { type: "assistant", content: [{ type: "tool", name: "question" }, { type: "reasoning", text: "想" }] },
+      {
+        type: "assistant",
+        content: [
+          { type: "reasoning", text: "想想" },
+          {
+            type: "tool",
+            id: "call_1",
+            name: "edit",
+            state: {
+              status: "completed",
+              content: [{ type: "text", text: "Edited a.txt" }],
+              metadata: { files: [{ file: "a.txt", patch: "-a\n+b\n" }] },
+            },
+          },
+        ],
+      },
+      { type: "idle", outcome: "succeeded" },
+    ];
+    expect(toMessages(raw).at(-1)).toEqual({
+      role: "agent",
+      reply: {
+        parts: [
+          { kind: "reasoning", key: "0", text: "想想" },
+          { kind: "tool", id: "call_1", name: "edit", status: "done", output: "Edited a.txt", patches: ["-a\n+b\n"] },
+        ],
+        status: "succeeded",
+        forms: [],
+      },
+    });
+  });
+
+  it("marks a failed tool from its state", () => {
+    const raw = [
+      { type: "user", text: "hi" },
+      {
+        type: "assistant",
+        content: [{ type: "tool", id: "call_1", name: "write", state: { status: "failed", error: { message: "bad" } } }],
+      },
+      { type: "idle", outcome: "failed" },
+    ];
+    expect(toMessages(raw).at(-1)).toEqual({
+      role: "agent",
+      reply: {
+        parts: [{ kind: "tool", id: "call_1", name: "write", status: "failed", output: "", patches: [], error: "bad" }],
+        status: "failed",
+        forms: [],
+      },
+    });
+  });
+
+  it("keeps the Run's end marker when a later Run follows", () => {
+    const raw = [
+      { type: "user", text: "hi" },
+      { type: "assistant", content: [{ type: "reasoning", text: "想" }] },
       { type: "idle", outcome: "succeeded" },
       { type: "system", text: "模型切换" },
-      { type: "user", text: "再来" },
+      { type: "user", text: "继续" },
       { type: "assistant", content: [{ type: "text", text: "好" }] },
     ];
     expect(toMessages(raw)).toEqual([
       { role: "user", text: "hi" },
-      { role: "agent", reply: { text: "", status: "succeeded", forms: [] } },
-      { role: "user", text: "再来" },
-      { role: "agent", reply: { text: "好", status: "streaming", forms: [] } },
+      { role: "agent", reply: { parts: [{ kind: "reasoning", key: "0", text: "想" }], status: "succeeded", forms: [] } },
+      { role: "user", text: "继续" },
+      { role: "agent", reply: { parts: [{ kind: "text", key: "0", text: "好" }], status: "streaming", forms: [] } },
     ]);
   });
 
@@ -44,7 +110,7 @@ describe("toMessages", () => {
     const raw = [{ type: "user", text: "hi" }, { type: "idle", outcome: "interrupted" }];
     expect(toMessages(raw)).toEqual([
       { role: "user", text: "hi" },
-      { role: "agent", reply: { text: "", status: "interrupted", forms: [] } },
+      { role: "agent", reply: { parts: [], status: "interrupted", forms: [] } },
     ]);
     expect(needsInterrupt(toMessages(raw))).toBe(false);
   });
@@ -55,29 +121,43 @@ describe("toMessages", () => {
         { type: "user", text: "hi" },
         { type: "assistant", content: [{ type: "text", text: "半" }] },
       ]).at(-1),
-    ).toEqual({ role: "agent", reply: { text: "半", status: "streaming", forms: [] } });
+    ).toEqual({ role: "agent", reply: { parts: [{ kind: "text", key: "0", text: "半" }], status: "streaming", forms: [] } });
   });
 
   it("accepts the API's newest-first page and returns oldest-first messages", () => {
     const newestFirst = [
       { type: "idle", outcome: "succeeded" },
-      { type: "assistant", content: [{ type: "text", text: "你好" }] },
-      { type: "user", text: "你好" },
+      { type: "assistant", content: [{ type: "text", text: "后" }] },
+      { type: "user", text: "先" },
     ];
     expect(toMessages(newestFirst, true)).toEqual([
-      { role: "user", text: "你好" },
-      { role: "agent", reply: { text: "你好", status: "succeeded", forms: [] } },
+      { role: "user", text: "先" },
+      { role: "agent", reply: { parts: [{ kind: "text", key: "0", text: "后" }], status: "succeeded", forms: [] } },
     ]);
   });
 
   it("joins every assistant message of one Run into a single reply", () => {
     const raw = [
       { type: "user", text: "hi" },
-      { type: "assistant", content: [{ type: "text", text: "一" }, { type: "tool" }] },
+      { type: "assistant", content: [{ type: "text", text: "一" }, { type: "tool", id: "c", name: "read" }] },
       { type: "assistant", content: [{ type: "text", text: "二" }] },
       { type: "idle", outcome: "failed" },
     ];
-    expect(toMessages(raw)).toEqual([{ role: "user", text: "hi" }, { role: "agent", reply: { text: "一二", status: "failed", forms: [] } }]);
+    expect(toMessages(raw)).toEqual([
+      { role: "user", text: "hi" },
+      {
+        role: "agent",
+        reply: {
+          parts: [
+            { kind: "text", key: "0", text: "一" },
+            { kind: "tool", id: "c", name: "read", status: "running", output: "", patches: [], error: undefined },
+            { kind: "text", key: "0", text: "二" },
+          ],
+          status: "failed",
+          forms: [],
+        },
+      },
+    ]);
   });
 });
 
@@ -92,19 +172,19 @@ describe("mergeOlder", () => {
     expect(merged).toEqual([...newestFirst, ...older]);
     expect(toMessages(merged, true)).toEqual([
       { role: "user", text: "hi" },
-      { role: "agent", reply: { text: "x", status: "interrupted", forms: [] } },
+      { role: "agent", reply: { parts: [{ kind: "text", key: "0", text: "x" }], status: "interrupted", forms: [] } },
     ]);
   });
 });
 
 describe("needsInterrupt", () => {
   it("is true for a streaming reply or a trailing user message", () => {
-    expect(needsInterrupt([{ role: "agent", reply: { text: "a", status: "streaming", forms: [] } }])).toBe(true);
+    expect(needsInterrupt([{ role: "agent", reply: { parts: [], status: "streaming", forms: [] } }])).toBe(true);
     expect(needsInterrupt([{ role: "user", text: "hi" }])).toBe(true);
   });
 
   it("is false for a finished reply or an empty transcript", () => {
-    expect(needsInterrupt([{ role: "agent", reply: { text: "a", status: "succeeded", forms: [] } }])).toBe(false);
+    expect(needsInterrupt([{ role: "agent", reply: { parts: [], status: "succeeded", forms: [] } }])).toBe(false);
     expect(needsInterrupt([])).toBe(false);
   });
 });

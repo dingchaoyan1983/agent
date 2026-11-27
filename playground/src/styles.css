@@ -45,3 +45,36 @@ form input {
   gap: 8px;
   align-items: center;
 }
+
+.transcript {
+  height: 70vh;
+  overflow-y: auto;
+}
+
+.work {
+  margin: 8px 0;
+  color: #666;
+}
+
+.thought {
+  white-space: pre-wrap;
+  font-style: italic;
+}
+
+.tool {
+  margin: 4px 0;
+}
+
+.diff span {
+  display: block;
+  font-family: monospace;
+  white-space: pre;
+}
+
+.diff .add {
+  background: #e6ffec;
+}
+
+.diff .del {
+  background: #ffebe9;
+}

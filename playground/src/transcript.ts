@@ -1,10 +1,23 @@
-import type { Message, Reply, ReplyStatus } from "./reply.ts";
+import { contentText, patchesOf, type Message, type Part, type Reply, type ReplyStatus } from "./reply.ts";
+
+type RawPart = {
+  type: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  state?: {
+    status?: string;
+    content?: { type: string; text?: string }[];
+    metadata?: { files?: { patch?: string }[] };
+    error?: { message?: string };
+  };
+};
 
 export type RawMessage = {
   type: string;
   text?: string;
   outcome?: string;
-  content?: { type: string; text?: string }[];
+  content?: RawPart[];
   [key: string]: unknown;
 };
 
@@ -14,8 +27,31 @@ const OUTCOMES: Partial<Record<string, ReplyStatus>> = {
   interrupted: "interrupted",
 };
 
-function appendText(reply: Reply | null, text: string): Reply {
-  return reply ? { ...reply, text: reply.text + text } : { text, status: "streaming", forms: [] };
+const partsOf = (content: RawPart[]): Part[] =>
+  content.flatMap((part, i): Part[] => {
+    const key = String(i);
+    if (part.type === "text") return [{ kind: "text", key, text: part.text ?? "" }];
+    if (part.type === "reasoning") return [{ kind: "reasoning", key, text: part.text ?? "" }];
+    if (part.type === "tool") {
+      const state = part.state ?? {};
+      const status = state.status === "completed" ? "done" : state.status === "failed" ? "failed" : "running";
+      return [
+        {
+          kind: "tool",
+          id: String(part.id),
+          name: String(part.name),
+          status,
+          output: contentText(state.content),
+          patches: patchesOf(state.metadata),
+          error: state.error?.message,
+        },
+      ];
+    }
+    return [];
+  });
+
+function appendParts(reply: Reply | null, parts: Part[]): Reply {
+  return reply ? { ...reply, parts: [...reply.parts, ...parts] } : { parts, status: "streaming", forms: [] };
 }
 
 export function toMessages(raw: unknown[], newestFirst = false): Message[] {
@@ -36,11 +72,7 @@ export function toMessages(raw: unknown[], newestFirst = false): Message[] {
       continue;
     }
     if (message.type === "assistant") {
-      const text = (message.content ?? [])
-        .filter((part) => part.type === "text")
-        .map((part) => part.text ?? "")
-        .join("");
-      open = appendText(open, text);
+      open = appendParts(open, partsOf(message.content ?? []));
       continue;
     }
     if (message.type === "idle") {
@@ -49,7 +81,7 @@ export function toMessages(raw: unknown[], newestFirst = false): Message[] {
         open = { ...open, status };
         close();
       } else {
-        messages.push({ role: "agent", reply: { text: "", status, forms: [] } });
+        messages.push({ role: "agent", reply: { parts: [], status, forms: [] } });
       }
     }
   }
