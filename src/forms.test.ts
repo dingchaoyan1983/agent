@@ -83,11 +83,11 @@ describe("createForms", () => {
     expect(log.cancels).toEqual([{ sessionId: "ses_1", formId: "frm_1", message: "不需要了" }]);
   });
 
-  it("forwards a cancel without a message unchanged", async () => {
+  it("adds a message when a cancel has none, so the SDK ends the Run normally", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);
     await forms.cancel("alice", "ses_1", "frm_1");
-    expect(log.cancels).toStrictEqual([{ sessionId: "ses_1", formId: "frm_1", message: undefined }]);
+    expect(log.cancels).toEqual([{ sessionId: "ses_1", formId: "frm_1", message: "User cancelled this question" }]);
   });
 
   it("rejects an answer that does not match the Form, without calling the host", async () => {

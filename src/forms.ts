@@ -82,7 +82,8 @@ export function createForms(deps: { host: Pick<Host, "forms"> }) {
     async cancel(userId: string, sessionId: string, formId: string, message?: string): Promise<FormResult> {
       if (!owned(userId, sessionId, formId)) return { kind: "not-found" };
       try {
-        await deps.host.forms.cancel({ sessionId, formId, message });
+        // The SDK dies on a cancel without a message, leaving the Session stuck as running; a message turns it into a normal tool failure.
+        await deps.host.forms.cancel({ sessionId, formId, message: message ?? "User cancelled this question" });
         return { kind: "ok" };
       } catch (err) {
         console.error("form cancel failed:", err);
