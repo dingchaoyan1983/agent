@@ -27,16 +27,16 @@ function Diff({ patch }: { patch: string }) {
 function PartView({
   part,
   running,
-  liveSubagentId,
+  liveSubagentIds,
 }: {
   part: Part;
   running: Set<string>;
-  liveSubagentId: string | null;
+  liveSubagentIds: Set<string>;
 }) {
   if (part.kind === "tool") {
     if (isSubagentPart(part)) {
       const active =
-        part.id === liveSubagentId &&
+        liveSubagentIds.has(part.id) &&
         (part.status === "running" || (part.subagentSessionID !== undefined && running.has(part.subagentSessionID)));
       return (
         <div className="subagent">
@@ -63,7 +63,7 @@ function PartView({
   return <>{part.text}</>;
 }
 
-function WorkGroup({ parts, running, liveSubagentId }: { parts: Part[]; running: Set<string>; liveSubagentId: string | null }) {
+function WorkGroup({ parts, running, liveSubagentIds }: { parts: Part[]; running: Set<string>; liveSubagentIds: Set<string> }) {
   const tasks = parts.filter((part): part is ToolPart => isSubagentPart(part));
   const rest: Part[] = parts.filter((part) => !isSubagentPart(part));
   const tools = rest.flatMap((part) => (part.kind === "tool" ? [part] : []));
@@ -80,13 +80,13 @@ function WorkGroup({ parts, running, liveSubagentId }: { parts: Part[]; running:
   return (
     <>
       {tasks.map((part) => (
-        <PartView key={part.id} part={part} running={running} liveSubagentId={liveSubagentId} />
+        <PartView key={part.id} part={part} running={running} liveSubagentIds={liveSubagentIds} />
       ))}
       {rest.length > 0 && (
         <details className="work">
           <summary>{summary}</summary>
           {rest.map((part, i) => (
-            <PartView key={i} part={part} running={running} liveSubagentId={liveSubagentId} />
+            <PartView key={i} part={part} running={running} liveSubagentIds={liveSubagentIds} />
           ))}
         </details>
       )}
@@ -128,13 +128,13 @@ function TypedText({ text, animate }: { text: string; animate: boolean }) {
 export function ReplyBody({
   parts,
   running,
-  liveSubagentId,
+  liveSubagentIds,
   live = false,
   interrupted = false,
 }: {
   parts: Part[];
   running: Set<string>;
-  liveSubagentId: string | null;
+  liveSubagentIds: Set<string>;
   live?: boolean;
   interrupted?: boolean;
 }) {
@@ -148,7 +148,7 @@ export function ReplyBody({
             <TypedText text={block.text} animate={live && !interrupted && i === lastText} />
           </span>
         ) : (
-          <WorkGroup key={i} parts={block.parts} running={running} liveSubagentId={liveSubagentId} />
+          <WorkGroup key={i} parts={block.parts} running={running} liveSubagentIds={liveSubagentIds} />
         ),
       )}
     </>

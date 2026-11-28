@@ -16,7 +16,7 @@ import {
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { FormCard } from "./FormCard.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
-import { applyEvent, finishReply, isSubagentPart, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
+import { applyEvent, finishReply, latestSubagentIds, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
@@ -361,17 +361,7 @@ export function App() {
 
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
   const lastAgent = visible.map((m) => m.role).lastIndexOf("agent");
-  const liveSubagentId = (() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const message = messages[i];
-      if (message.role !== "agent") continue;
-      for (let j = message.reply.parts.length - 1; j >= 0; j--) {
-        const part = message.reply.parts[j];
-        if (part.kind === "tool" && isSubagentPart(part)) return part.id;
-      }
-    }
-    return null;
-  })();
+  const liveSubagentIds = latestSubagentIds(messages);
   const stranded = !busy && needsInterrupt(messages);
 
   const onScroll = (el: HTMLElement) => {
@@ -446,7 +436,7 @@ export function App() {
               <ReplyBody
                 parts={m.reply.parts}
                 running={running}
-                liveSubagentId={liveSubagentId}
+                liveSubagentIds={liveSubagentIds}
                 live={m.reply.live === true && i === lastAgent}
                 interrupted={m.reply.status === "interrupted"}
               />

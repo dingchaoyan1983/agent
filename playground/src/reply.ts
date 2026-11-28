@@ -101,6 +101,25 @@ export function finishReply(reply: Reply, status: "interrupted" | "failed"): Rep
   return reply.status === "streaming" ? { ...reply, status, forms: [] } : reply;
 }
 
+// The SDK reuses one child session across calls, so only the newest call per child can carry the live marker.
+export function latestSubagentIds(messages: Message[]): Set<string> {
+  const seen = new Set<string>();
+  const ids = new Set<string>();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role !== "agent") continue;
+    for (let j = message.reply.parts.length - 1; j >= 0; j--) {
+      const part = message.reply.parts[j];
+      if (part.kind !== "tool" || !isSubagentPart(part)) continue;
+      const key = part.subagentSessionID ?? part.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ids.add(part.id);
+    }
+  }
+  return ids;
+}
+
 export function updateLastAgent(messages: Message[], update: (reply: Reply) => Reply): Message[] {
   const last = messages.length - 1;
   const message = messages[last];

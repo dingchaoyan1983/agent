@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyEvent, finishReply, toBlocks, updateLastAgent, type Message, type Reply } from "./reply.ts";
+import { applyEvent, finishReply, latestSubagentIds, toBlocks, updateLastAgent, type Message, type Reply } from "./reply.ts";
 
 const streaming: Reply = { parts: [], status: "streaming", forms: [] };
 const delta = (type: string, ordinal: number, text: string) => ({
@@ -129,6 +129,27 @@ describe("finishReply", () => {
   it("keeps a reply that already reached a terminal state", () => {
     const done: Reply = { parts: [], status: "succeeded", forms: [] };
     expect(finishReply(done, "failed")).toBe(done);
+  });
+});
+
+describe("latestSubagentIds", () => {
+  const subagent = (id: string, sessionID?: string): Message => ({
+    role: "agent",
+    reply: {
+      parts: [{ kind: "tool", id, name: "subagent", status: "done", patches: [], subagentSessionID: sessionID }],
+      status: "succeeded",
+      forms: [],
+    },
+  });
+
+  it("keeps only the newest call per child session", () => {
+    const messages = [subagent("c1", "ses_a"), subagent("c2", "ses_b"), subagent("c3", "ses_a")];
+    expect(latestSubagentIds(messages)).toEqual(new Set(["c2", "c3"]));
+  });
+
+  it("keeps every parallel call that has no child session yet", () => {
+    const messages = [subagent("c1"), subagent("c2")];
+    expect(latestSubagentIds(messages)).toEqual(new Set(["c1", "c2"]));
   });
 });
 
