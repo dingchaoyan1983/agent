@@ -387,6 +387,7 @@ describe("events", () => {
       { type: "session.execution.started", data: { sessionID: "ses_1" } },
       { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
       { type: "session.text.delta", data: { sessionID: "ses_1", delta: "x" } },
+      { type: "session.synthetic", data: { sessionID: "ses_1", text: "injected" } },
     );
     await tick();
     const out = chunks.join("");
@@ -394,7 +395,8 @@ describe("events", () => {
     expect(out).toContain('"running":["ses_1"]');
     expect(out).toContain('"type":"session.execution.started"');
     expect(out).toContain('"type":"session.execution.succeeded"');
-    expect(out).not.toContain('"delta":"x"');
+    expect(out).toContain('"delta":"x"');
+    expect(out).not.toContain("injected");
     sse.body.destroy();
     fake.end();
   });

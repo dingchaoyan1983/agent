@@ -8,6 +8,17 @@ const TERMINAL = new Set(["session.execution.succeeded", "session.execution.fail
 
 const RUN_STATE = new Set([...TERMINAL, "session.execution.started"]);
 
+// A background subagent can wake a Session after its send stream closed, so the running state is not enough to keep the UI current.
+const STREAMED = new Set([
+  ...RUN_STATE,
+  "session.text.delta",
+  "session.reasoning.delta",
+  "session.tool.input.started",
+  "session.tool.called",
+  "session.tool.success",
+  "session.tool.failed",
+]);
+
 const sessionMissing = (err: unknown) =>
   (err as { name?: string })?.name?.includes("SessionNotFound") || String(err).includes("SessionNotFound");
 
@@ -152,7 +163,7 @@ export function createSessions(deps: {
           for (;;) {
             const { value: event, done } = await events.next();
             if (done) break;
-            if (!RUN_STATE.has(event.type)) continue;
+            if (!STREAMED.has(event.type)) continue;
             const sessionId = sessionOf(event);
             if (!sessionId || !(await inDirectory(sessionId))) continue;
             sse.send(event);

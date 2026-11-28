@@ -20,6 +20,7 @@ import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { needsInterrupt } from "./transcript.ts";
 import { createMessageStore } from "./messageStore.ts";
+import type { StreamEvent } from "./sse.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
 // shortcut: one key per browser; a second user on the same browser overwrites it and falls back to a new Session.
@@ -129,20 +130,33 @@ export function App() {
     if (!ready) return;
     const source = new EventSource("/sessions/events");
     source.onmessage = (e) => {
-      const event = JSON.parse(e.data) as { type: string; data?: { sessionID?: string; running?: string[] } };
+      const event = JSON.parse(e.data) as StreamEvent;
       if (event.type === "session.running") {
-        setRunning(new Set(event.data?.running ?? []));
+        setRunning(new Set((event.data?.running as string[] | undefined) ?? []));
         setStatusLive(true);
         return;
       }
-      const id = event.data?.sessionID;
+      const id = event.data?.sessionID as string | undefined;
       if (!id) return;
-      setRunning((prev) => {
-        const next = new Set(prev);
-        if (event.type === "session.execution.started") next.add(id);
-        else next.delete(id);
-        return next;
-      });
+      const local = aborts.current.has(id);
+      if (event.type === "session.execution.started") {
+        setRunning((prev) => new Set(prev).add(id));
+        // A background subagent can wake the Session after our send stream closed; that round needs its own reply.
+        if (!local) store.apply(id, (m) => [
+          ...m,
+          { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
+        ]);
+        return;
+      }
+      if (event.type.startsWith("session.execution.")) {
+        setRunning((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+      // The send stream already applies its own events; only a round nobody is streaming lands here.
+      if (!local) store.apply(id, (m) => updateLastAgent(m, (r) => applyEvent(r, event)));
     };
     return () => source.close();
   }, [ready]);
