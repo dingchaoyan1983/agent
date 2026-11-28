@@ -7,6 +7,7 @@ type RawPart = {
   name?: string;
   state?: {
     status?: string;
+    input?: { agent?: unknown; description?: unknown; subagent_type?: unknown };
     content?: { type: string; text?: string }[];
     metadata?: { files?: { patch?: string }[] };
     error?: { message?: string };
@@ -39,6 +40,8 @@ const partsOf = (content: RawPart[]): Part[] =>
     if (part.type === "tool") {
       const state = part.state ?? {};
       const status = state.status === "completed" ? "done" : state.status === "failed" ? "failed" : "running";
+      const input = state.input ?? {};
+      const agent = typeof input.agent === "string" ? input.agent : input.subagent_type;
       return [
         {
           kind: "tool",
@@ -48,6 +51,8 @@ const partsOf = (content: RawPart[]): Part[] =>
           output: contentText(state.content),
           patches: patchesOf(state.metadata),
           error: state.error?.message,
+          ...(typeof input.description === "string" ? { description: input.description } : {}),
+          ...(typeof agent === "string" ? { agent } : {}),
         },
       ];
     }

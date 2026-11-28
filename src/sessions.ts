@@ -120,7 +120,7 @@ export function createSessions(deps: {
     async list(userId: string, query: SessionQuery) {
       const directory = deps.directoryOf(userId);
       if (!directory) return { kind: "ok" as const, page: { data: [], cursor: {} } };
-      const page = await deps.host.sessions.list({ directory, ...query });
+      const page = await deps.host.sessions.list({ directory, ...query, parentID: null });
       const data = page.data.map((s) => ({
         id: s.id,
         title: s.title || "未命名",

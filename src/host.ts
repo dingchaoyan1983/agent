@@ -80,7 +80,14 @@ export type SessionSummary = {
   time: { created: number; updated: number; busy?: number; idle?: number; archived?: number };
 };
 export type SessionPage = { data: SessionSummary[]; cursor: { previous?: string; next?: string } };
-export type SessionQuery = { limit?: number; order?: "asc" | "desc"; search?: string; archived?: boolean; cursor?: string };
+export type SessionQuery = {
+  limit?: number;
+  order?: "asc" | "desc";
+  search?: string;
+  archived?: boolean;
+  cursor?: string;
+  parentID?: string | null;
+};
 
 export type Host = {
   events(signal: AbortSignal): AsyncIterable<HostEvent>;
@@ -134,6 +141,7 @@ export function adaptSdk(sdk: Sdk): Host {
           search: query.search,
           archived: query.archived,
           cursor: query.cursor,
+          parentID: query.parentID,
         })) as SessionPage;
       },
       async get(sessionId) {

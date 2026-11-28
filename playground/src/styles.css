@@ -65,6 +65,11 @@ form input {
   margin: 4px 0;
 }
 
+.subagent {
+  margin: 8px 0;
+  color: #444;
+}
+
 .diff span {
   display: block;
   font-family: monospace;

@@ -11,6 +11,8 @@ export type ToolPart = {
   output?: string;
   patches: string[];
   error?: string;
+  agent?: string;
+  description?: string;
 };
 export type Part = { kind: "text" | "reasoning"; key: string; text: string } | ToolPart;
 export type Reply = { parts: Part[]; status: ReplyStatus; forms: PendingForm[]; live?: boolean };
@@ -51,6 +53,14 @@ export function applyEvent(reply: Reply, event: StreamEvent): Reply {
   if (event.type === "session.tool.input.started") {
     const tool: ToolPart = { kind: "tool", id: data.id, name: data.name, status: "running", patches: [] };
     return { ...reply, parts: [...reply.parts, tool] };
+  }
+  if (event.type === "session.tool.called") {
+    const input = data.input ?? {};
+    const agent = typeof input.agent === "string" ? input.agent : input.subagent_type;
+    return updateTool(reply, data.id, {
+      ...(typeof input.description === "string" ? { description: input.description } : {}),
+      ...(typeof agent === "string" ? { agent } : {}),
+    });
   }
   if (event.type === "session.tool.success") {
     return updateTool(reply, data.id, { status: "done", output: contentText(data.content), patches: patchesOf(data.metadata) });

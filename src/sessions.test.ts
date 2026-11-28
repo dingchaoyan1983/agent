@@ -354,7 +354,7 @@ describe("list", () => {
         cursor: {},
       },
     });
-    expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 20, order: "desc" }]);
+    expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 20, order: "desc", parentID: null }]);
   });
 
   it("returns an empty page without a Workspace, without querying the host", async () => {

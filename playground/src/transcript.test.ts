@@ -98,6 +98,47 @@ describe("toMessages", () => {
     });
   });
 
+  it("reads a subagent's agent and description from the task input", () => {
+    const raw = [
+      { type: "user", text: "审查" },
+      {
+        type: "assistant",
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "subagent",
+            state: {
+              status: "completed",
+              input: { description: "Standards review", agent: "general" },
+              content: [{ type: "text", text: "The subagent is working in the background" }],
+            },
+          },
+        ],
+      },
+      { type: "idle", outcome: "succeeded" },
+    ];
+    expect(toMessages(raw).at(-1)).toEqual({
+      role: "agent",
+      reply: {
+        parts: [
+          {
+            kind: "tool",
+            id: "call_1",
+            name: "subagent",
+            status: "done",
+            output: "The subagent is working in the background",
+            patches: [],
+            agent: "general",
+            description: "Standards review",
+          },
+        ],
+        status: "succeeded",
+        forms: [],
+      },
+    });
+  });
+
   it("keeps the Run's end marker when a later Run follows", () => {
     const raw = [
       { type: "user", text: "hi" },

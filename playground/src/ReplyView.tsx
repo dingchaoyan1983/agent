@@ -10,6 +10,11 @@ const TOOL_STATUS: Record<ToolPart["status"], string> = { running: "进行中", 
 const lineClass = (line: string) =>
   line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : undefined;
 
+const titleCase = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
+
+const isSubagent = (part: Part) =>
+  part.kind === "tool" && (part.name === "task" || part.name === "subagent" || Boolean(part.agent || part.description));
+
 function Diff({ patch }: { patch: string }) {
   return (
     <pre className="diff">
@@ -23,6 +28,15 @@ function Diff({ patch }: { patch: string }) {
 }
 
 function PartView({ part }: { part: Part }) {
+  if (part.kind === "tool" && isSubagent(part)) {
+    return (
+      <div className="subagent">
+        ↳ {part.agent ? titleCase(part.agent) : "Subagent"} {TOOL_STATUS[part.status]}
+        {part.description && ` · ${part.description}`}
+        {part.error && `：${part.error}`}
+      </div>
+    );
+  }
   if (part.kind === "tool") {
     return (
       <div className="tool">
@@ -41,9 +55,11 @@ function PartView({ part }: { part: Part }) {
 }
 
 function WorkGroup({ parts }: { parts: Part[] }) {
-  const tools = parts.flatMap((part) => (part.kind === "tool" ? [part] : []));
+  const tasks = parts.filter((part): part is ToolPart => isSubagent(part));
+  const rest = parts.filter((part) => !isSubagent(part));
+  const tools = rest.flatMap((part) => (part.kind === "tool" ? [part] : []));
   const edits = tools.filter((tool) => EDIT_TOOLS.has(tool.name)).length;
-  const thoughts = parts.filter((part) => part.kind === "reasoning").length;
+  const thoughts = rest.filter((part) => part.kind === "reasoning").length;
   const others = tools.length - edits;
   const summary = [
     edits > 0 && `${edits} 处编辑`,
@@ -53,12 +69,19 @@ function WorkGroup({ parts }: { parts: Part[] }) {
     .filter(Boolean)
     .join("，");
   return (
-    <details className="work">
-      <summary>{summary}</summary>
-      {parts.map((part, i) => (
-        <PartView key={i} part={part} />
+    <>
+      {tasks.map((part) => (
+        <PartView key={part.id} part={part} />
       ))}
-    </details>
+      {rest.length > 0 && (
+        <details className="work">
+          <summary>{summary}</summary>
+          {rest.map((part, i) => (
+            <PartView key={i} part={part} />
+          ))}
+        </details>
+      )}
+    </>
   );
 }
 

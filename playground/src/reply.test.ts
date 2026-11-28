@@ -39,6 +39,25 @@ describe("applyEvent", () => {
     ]);
   });
 
+  it("labels a subagent tool from the called event", () => {
+    let reply = applyEvent(streaming, { type: "session.tool.input.started", data: { id: "call_1", name: "subagent" } });
+    reply = applyEvent(reply, {
+      type: "session.tool.called",
+      data: { id: "call_1", input: { description: "Standards review", agent: "general" } },
+    });
+    expect(reply.parts).toEqual([
+      {
+        kind: "tool",
+        id: "call_1",
+        name: "subagent",
+        status: "running",
+        patches: [],
+        agent: "general",
+        description: "Standards review",
+      },
+    ]);
+  });
+
   it("marks a tool failed with its error message", () => {
     let reply = applyEvent(streaming, { type: "session.tool.input.started", data: { id: "call_1", name: "write" } });
     reply = applyEvent(reply, { type: "session.tool.failed", data: { id: "call_1", error: { message: "bad args" } } });
