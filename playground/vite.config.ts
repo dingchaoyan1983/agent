@@ -1,7 +1,7 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const gateway = "http://127.0.0.1:4400";
+const gateway = "http://8.137.95.175:4400";
 
 export default defineConfig({
   plugins: [react()],

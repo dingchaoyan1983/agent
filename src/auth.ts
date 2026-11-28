@@ -3,14 +3,17 @@ import { z } from "zod";
 
 export type Verify = (adminToken: string) => Promise<{ userId: string } | null>;
 
-const MeResponse = z.object({ id: z.string().min(1) });
+const MeResponse = z.object({
+  code: z.literal(200),
+  data: z.object({ user: z.object({ userId: z.string().min(1) }) }),
+});
 
 export function createVerifier(meUrl: string, fetchImpl: typeof fetch = fetch): Verify {
   return async (adminToken) => {
-    const res = await fetchImpl(meUrl, { headers: { cookie: `admin-token=${adminToken}` } });
+    const res = await fetchImpl(meUrl, { headers: { cookie: `Admin-Token=${adminToken}` } });
     if (!res.ok) return null;
     const parsed = MeResponse.safeParse(await res.json());
-    return parsed.success ? { userId: parsed.data.id } : null;
+    return parsed.success ? { userId: parsed.data.data.user.userId } : null;
   };
 }
 

@@ -4,8 +4,8 @@ import { createServer } from "node:http";
 if (!process.env.DMXAPI_API_KEY) throw new Error("请先设置环境变量 DMXAPI_API_KEY");
 
 const me = createServer((req, res) => {
-  if (!req.headers.cookie?.includes("admin-token=")) return void res.writeHead(401).end();
-  res.setHeader("content-type", "application/json").end(JSON.stringify({ id: "dev-user" }));
+  if (!req.headers.cookie?.includes("Admin-Token=")) return void res.writeHead(401).end();
+  res.setHeader("content-type", "application/json").end(JSON.stringify({ code: 200, data: { user: { userId: "dev-user" } } }));
 });
 me.listen(9100, "127.0.0.1");
 
