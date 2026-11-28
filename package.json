@@ -13,7 +13,8 @@
     "test": "vitest run",
     "register-mcp": "tsx scripts/register-mcp.ts",
     "gates": "tsx scripts/spike-gates.ts",
-    "playground": "pnpm --filter bv-agent-playground dev"
+    "playground": "pnpm --filter bv-agent-playground dev",
+    "quickstart": "tsx scripts/quickstart.ts"
   },
   "dependencies": {
     "@koa/router": "^15.7.1",
