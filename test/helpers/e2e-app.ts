@@ -80,6 +80,7 @@ export async function startE2eApp() {
     oauth,
     sessions,
     forms,
+    limits: { maxBytes: 5 * 1024 * 1024, maxCount: 4 },
   });
   const server = app.listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));

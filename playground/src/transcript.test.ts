@@ -1,6 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
 
+describe("user attachments", () => {
+  it("keeps only the file names of a user message", () => {
+    const [message] = toMessages([
+      { type: "user", text: "看", id: "msg_1", files: [{ name: "a.md", data: "aGk=", mime: "text/plain" }] },
+    ]);
+    expect(message).toEqual({ role: "user", text: "看", id: "msg_1", files: [{ name: "a.md" }] });
+  });
+});
+
 describe("toMessages", () => {
   it("maps user text and the assistant's text parts into bubbles", () => {
     const raw = [

@@ -11,6 +11,7 @@ import { createSessions } from "./sessions.ts";
 import { createForms } from "./forms.ts";
 import { createMcpAccess } from "./mcp.ts";
 import { createApp } from "./app.ts";
+import { attachmentLimits } from "./attachments.ts";
 
 const config = loadConfig();
 const dataDir = resolve(config.DATA_DIR);
@@ -43,7 +44,14 @@ const sessions = createSessions({
   directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
 });
 
-const app = createApp({ verify: createVerifier(config.BACKEND_ME_URL), workspaces, oauth, sessions, forms });
+const app = createApp({
+  verify: createVerifier(config.BACKEND_ME_URL),
+  workspaces,
+  oauth,
+  sessions,
+  forms,
+  limits: attachmentLimits(config),
+});
 const server = app.listen(config.PORT, config.HOST, () => {
   console.log(`bv-agent listening on http://${config.HOST}:${config.PORT}`);
 });

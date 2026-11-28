@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { OpenCode } from "@opencode/sdk";
+import type { PromptFile } from "./attachments.ts";
 
 export type Sdk = Awaited<ReturnType<typeof OpenCode.create>>;
 export type LogEntry = { message: string; attributes?: unknown };
@@ -85,7 +86,7 @@ export type Host = {
   events(signal: AbortSignal): AsyncIterable<HostEvent>;
   sessions: {
     create(input: { directory: string; title?: string; model: { providerID: string; id: string } }): Promise<{ id: string }>;
-    prompt(input: { sessionId: string; text: string }): Promise<void>;
+    prompt(input: { sessionId: string; text: string; files?: PromptFile[] }): Promise<void>;
     interrupt(sessionId: string): Promise<void>;
     list(input: { directory: string } & SessionQuery): Promise<SessionPage>;
     get(sessionId: string): Promise<SessionSummary>;
@@ -97,6 +98,7 @@ export type Host = {
   };
   messages: {
     list(input: { sessionId: string } & MessageQuery): Promise<MessagePage>;
+    get(input: { sessionId: string; messageId: string }): Promise<unknown>;
   };
   mcp: { connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome> };
   close(): Promise<void>;
@@ -118,8 +120,8 @@ export function adaptSdk(sdk: Sdk): Host {
         const session = await sdk.sessions.create({ location: { directory }, title, model });
         return { id: session.id };
       },
-      async prompt({ sessionId, text }) {
-        await sdk.sessions.prompt({ sessionID: sessionId, text });
+      async prompt({ sessionId, text, files }) {
+        await sdk.sessions.prompt({ sessionID: sessionId, text, files });
       },
       async interrupt(sessionId) {
         await sdk.session.interrupt({ sessionID: sessionId });
@@ -152,6 +154,7 @@ export function adaptSdk(sdk: Sdk): Host {
     },
 
     messages: {
+      get: ({ sessionId, messageId }) => sdk.session.message.get({ sessionID: sessionId, messageID: messageId }),
       list: ({ sessionId, ...query }) =>
         sdk.message.list({
           sessionID: sessionId,

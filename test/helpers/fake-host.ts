@@ -6,6 +6,7 @@ export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
   failForms?: boolean;
   messages?: unknown[];
+  message?: unknown;
   sessions?: unknown[];
   session?: {
     id: string;
@@ -25,6 +26,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     cancels: [] as unknown[],
     connects: [] as unknown[],
     messageQueries: [] as unknown[],
+    messageGets: [] as unknown[],
     sessionList: [] as unknown[],
     sessionGet: [] as string[],
     removes: [] as string[],
@@ -110,6 +112,10 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       list: async (input) => {
         log.messageQueries.push(input);
         return { data: options.messages ?? [], cursor: {} };
+      },
+      get: async (input) => {
+        log.messageGets.push(input);
+        return options.message ?? null;
       },
     },
     close: async () => {},

@@ -28,4 +28,18 @@ describe("loadConfig", () => {
   it("rejects a model that is not in the provider whitelist", () => {
     expect(() => loadConfig({ ...valid, MODEL_ID: "not-allowed" })).toThrow();
   });
+
+  it("defaults attachment limits to 5 MB and 4 files", () => {
+    const config = loadConfig(valid);
+    expect(config.ATTACHMENT_MAX_MB).toBe(5);
+    expect(config.ATTACHMENT_MAX_COUNT).toBe(4);
+  });
+
+  it("rejects ATTACHMENT_MAX_COUNT above 20", () => {
+    expect(() => loadConfig({ ...valid, ATTACHMENT_MAX_COUNT: "21" })).toThrow();
+  });
+
+  it("rejects ATTACHMENT_MAX_MB above the SDK's 20 MB per-file cap", () => {
+    expect(() => loadConfig({ ...valid, ATTACHMENT_MAX_MB: "21" })).toThrow();
+  });
 });

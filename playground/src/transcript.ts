@@ -1,4 +1,4 @@
-import { contentText, patchesOf, type Message, type Part, type Reply, type ReplyStatus } from "./reply.ts";
+import { contentText, patchesOf, type Attachment, type Message, type Part, type Reply, type ReplyStatus } from "./reply.ts";
 
 type RawPart = {
   type: string;
@@ -18,8 +18,12 @@ export type RawMessage = {
   text?: string;
   outcome?: string;
   content?: RawPart[];
+  files?: unknown[];
   [key: string]: unknown;
 };
+
+const attachmentsOf = (files: unknown[] = []): Attachment[] =>
+  files.map((file) => ({ name: String((file as { name?: unknown }).name ?? "附件") }));
 
 const OUTCOMES: Partial<Record<string, ReplyStatus>> = {
   succeeded: "succeeded",
@@ -68,7 +72,7 @@ export function toMessages(raw: unknown[], newestFirst = false): Message[] {
     const message = item as RawMessage;
     if (message.type === "user" && typeof message.text === "string") {
       close();
-      messages.push({ role: "user", text: message.text });
+      messages.push({ role: "user", text: message.text, id: typeof message.id === "string" ? message.id : undefined, files: message.files?.length ? attachmentsOf(message.files) : undefined });
       continue;
     }
     if (message.type === "assistant") {

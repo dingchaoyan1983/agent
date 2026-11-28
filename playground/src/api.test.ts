@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm } from "./api.ts";
+import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm, sendMessage } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -19,6 +19,19 @@ describe("readEvents", () => {
     const seen: string[] = [];
     await readEvents(body, (event) => seen.push(event.type));
     expect(seen).toEqual(["a", "b"]);
+  });
+});
+
+describe("sendMessage", () => {
+  it("posts text and attachments as JSON", async () => {
+    let body: unknown;
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return new Response("", { status: 200 });
+    });
+    const attachments = [{ name: "a.md", data: "aGk=" }];
+    await sendMessage("ses_1", { text: "hi", attachments }, new AbortController().signal, () => {});
+    expect(body).toEqual({ text: "hi", attachments });
   });
 });
 

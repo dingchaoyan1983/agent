@@ -42,6 +42,7 @@ const deps = (over: Partial<Parameters<typeof createApp>[0]> = {}) =>
     },
     sessions: sessionsStub(),
     forms: formsStub(),
+    limits: { maxBytes: 16, maxCount: 2 },
     ...over,
   }) as unknown as Parameters<typeof createApp>[0];
 
@@ -136,7 +137,7 @@ describe("routes", () => {
     });
     await withServer(createApp(deps({ sessions } as any)), async (base) => {
       await postMessage(base, "ses_1");
-      expect(calls).toEqual([["alice", "ses_1", "hi"]]);
+      expect(calls).toEqual([["alice", "ses_1", { text: "hi", files: [] }]]);
     });
   });
 
@@ -248,6 +249,68 @@ describe("routes", () => {
   });
 });
 
+describe("attachment download and preview", () => {
+  const png = new Uint8Array(Buffer.from("89504e470d0a1a0a0000000d", "hex"));
+  const withAttachment = (result: unknown) => sessionsStub({ attachment: async () => result });
+  const get = (base: string, path: string) => fetch(`${base}${path}`, { headers: { cookie: "admin-token=good" } });
+  const FILES = "/sessions/ses_1/messages/msg_1/files/0";
+
+  it("serves the bytes as an attachment download", async () => {
+    const sessions = withAttachment({ kind: "ok", name: "a.md", bytes: new Uint8Array(Buffer.from("hi")) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await get(base, FILES);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toContain("attachment");
+      expect(res.headers.get("content-disposition")).toContain("a.md");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await res.text()).toBe("hi");
+    });
+  });
+
+  it("previews an image inline with its sniffed type", async () => {
+    const sessions = withAttachment({ kind: "ok", name: "a.png", bytes: png });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await get(base, `${FILES}/preview`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/png");
+      expect(res.headers.get("content-disposition")).toBe("inline");
+      expect(res.headers.get("x-preview-truncated")).toBe("false");
+    });
+  });
+
+  it("truncates long text previews and says so", async () => {
+    const sessions = withAttachment({ kind: "ok", name: "a.txt", bytes: new Uint8Array(200 * 1024).fill(0x61) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      const res = await get(base, `${FILES}/preview`);
+      expect((await res.arrayBuffer()).byteLength).toBe(100 * 1024);
+      expect(res.headers.get("x-preview-truncated")).toBe("true");
+    });
+  });
+
+  it("returns 415 for binary data that cannot be previewed", async () => {
+    const sessions = withAttachment({ kind: "ok", name: "a.bin", bytes: new Uint8Array([0xff, 0xfe, 0xfd]) });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      expect((await get(base, `${FILES}/preview`)).status).toBe(415);
+    });
+  });
+
+  it("returns 404 for an unknown attachment or a non-integer index", async () => {
+    const sessions = withAttachment({ kind: "not-found" });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      expect((await get(base, FILES)).status).toBe(404);
+      expect((await get(base, "/sessions/ses_1/messages/msg_1/files/x")).status).toBe(404);
+    });
+  });
+
+  it("explains which attachment field is invalid", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await postJson(base, "/sessions/ses_1/messages", { attachments: [{ name: "a.md" }] });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("附件格式不正确：attachments.0.data");
+    });
+  });
+});
+
 describe("session list and delete routes", () => {
   const cookie = { cookie: "admin-token=good" };
 
@@ -316,6 +379,58 @@ describe("session list and delete routes", () => {
       const res = await fetch(`${base}/sessions/ses_1`, { method: "DELETE", headers: cookie });
       expect(res.status).toBe(502);
       expect(await res.json()).toEqual({ error: "delete failed" });
+    });
+  });
+});
+
+describe("message attachments", () => {
+  const b64 = (text: string) => Buffer.from(text).toString("base64");
+
+  it("forwards text and converted files to sessions.send", async () => {
+    const calls: unknown[] = [];
+    const sessions = sessionsStub({
+      send: async (...args: unknown[]): Promise<SendResult> => {
+        calls.push(args);
+        return { kind: "not-found" };
+      },
+    });
+    await withServer(createApp(deps({ sessions } as any)), async (base) => {
+      await postJson(base, "/sessions/ses_1/messages", {
+        text: "看这个",
+        attachments: [{ name: "a.md", mime: "text/markdown", data: b64("hi") }],
+      });
+    });
+    const [userId, sessionId, input] = calls[0] as unknown[];
+    expect({ userId, sessionId, input }).toEqual({
+      userId: "alice",
+      sessionId: "ses_1",
+      input: { text: "看这个", files: [{ uri: `data:text/plain;base64,${b64("hi")}`, name: "a.md" }] },
+    });
+  });
+
+  it("accepts an attachment without text", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await postJson(base, "/sessions/ses_1/messages", {
+        attachments: [{ name: "a.md", mime: "text/markdown", data: b64("hi") }],
+      });
+      expect(res.status).toBe(200);
+    });
+  });
+
+  it("rejects a message with neither text nor attachments", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await postJson(base, "/sessions/ses_1/messages", { text: "   " });
+      expect(res.status).toBe(400);
+    });
+  });
+
+  it("rejects an attachment that fails validation with its reason", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await postJson(base, "/sessions/ses_1/messages", {
+        attachments: [{ name: "a.exe", mime: "application/octet-stream", data: b64("x") }],
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain("不支持的附件类型");
     });
   });
 });

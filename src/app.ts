@@ -3,10 +3,15 @@ import Router from "@koa/router";
 import bodyParser from "koa-bodyparser";
 import { z } from "zod";
 import { requireUser, type Verify } from "./auth.ts";
+import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFiles, type AttachmentLimits, type PromptFile } from "./attachments.ts";
 import type { Forms, FormResult } from "./forms.ts";
 import type { SendResult } from "./sessions.ts";
 
-const MessageBody = z.object({ text: z.string().min(1) });
+const MessageBody = z
+  .object({ text: z.string().default(""), attachments: z.array(AttachmentBody).optional() })
+  .refine((body) => body.text.trim() !== "" || (body.attachments?.length ?? 0) > 0, {
+    message: "文字与附件不能同时为空",
+  });
 const FormReplyBody = z.object({ answer: z.record(z.string(), z.unknown()) });
 const FormCancelBody = z.object({ message: z.string().optional() });
 
@@ -36,12 +41,23 @@ export function createApp(deps: {
   };
   sessions: {
     create(userId: string): Promise<string>;
-    send(userId: string, sessionId: string, text: string, signal: AbortSignal): Promise<SendResult>;
+    send(
+      userId: string,
+      sessionId: string,
+      input: { text: string; files: PromptFile[] },
+      signal: AbortSignal,
+    ): Promise<SendResult>;
     history(
       userId: string,
       sessionId: string,
       query: { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: string },
     ): Promise<{ kind: "not-found" } | { kind: "ok"; page: unknown }>;
+    attachment(
+      userId: string,
+      sessionId: string,
+      messageId: string,
+      index: number,
+    ): Promise<{ kind: "not-found" } | { kind: "ok"; name: string; bytes: Uint8Array }>;
     interrupt(userId: string, sessionId: string): Promise<{ kind: "not-found" } | { kind: "interrupted" }>;
     list(
       userId: string,
@@ -50,6 +66,7 @@ export function createApp(deps: {
     remove(userId: string, sessionId: string): Promise<{ kind: "done" } | { kind: "busy" }>;
   };
   forms: Pick<Forms, "reply" | "cancel">;
+  limits: AttachmentLimits;
 }) {
   const app = new Koa();
   const router = new Router();
@@ -107,12 +124,24 @@ export function createApp(deps: {
     const parsed = MessageBody.safeParse(ctx.request.body);
     if (!parsed.success) {
       ctx.status = 400;
-      ctx.body = { error: "text is required" };
+      const issue = parsed.error.issues[0];
+      ctx.body = { error: issue.path.length ? `附件格式不正确：${issue.path.join(".")}` : issue.message };
+      return;
+    }
+    const files = toPromptFiles(parsed.data.attachments ?? [], deps.limits);
+    if (!files.ok) {
+      ctx.status = 400;
+      ctx.body = { error: files.error };
       return;
     }
     const controller = new AbortController();
     ctx.res.on("close", () => controller.abort());
-    const result = await deps.sessions.send(ctx.state.userId, ctx.params.id, parsed.data.text, controller.signal);
+    const result = await deps.sessions.send(
+      ctx.state.userId,
+      ctx.params.id,
+      { text: parsed.data.text, files: files.files },
+      controller.signal,
+    );
     switch (result.kind) {
       case "not-found":
         ctx.status = 404;
@@ -175,6 +204,45 @@ export function createApp(deps: {
     ctx.body = result.page;
   });
 
+  const attachmentOf = async (ctx: Context) => {
+    const index = Number(ctx.params.index);
+    if (!Number.isInteger(index) || index < 0) return undefined;
+    const result = await deps.sessions.attachment(ctx.state.userId, ctx.params.id, ctx.params.messageId, index);
+    return result.kind === "ok" ? result : undefined;
+  };
+
+  router.get("/sessions/:id/messages/:messageId/files/:index", auth, async (ctx) => {
+    const file = await attachmentOf(ctx);
+    if (!file) {
+      ctx.status = 404;
+      return;
+    }
+    ctx.attachment(file.name);
+    ctx.type = previewType(file.bytes) ?? "application/octet-stream";
+    ctx.set("X-Content-Type-Options", "nosniff");
+    ctx.body = Buffer.from(file.bytes);
+  });
+
+  router.get("/sessions/:id/messages/:messageId/files/:index/preview", auth, async (ctx) => {
+    const file = await attachmentOf(ctx);
+    if (!file) {
+      ctx.status = 404;
+      return;
+    }
+    const type = previewType(file.bytes);
+    if (!type) {
+      ctx.status = 415;
+      ctx.body = { error: "该附件不支持预览" };
+      return;
+    }
+    const image = type.startsWith("image/");
+    ctx.type = type;
+    ctx.set("Content-Disposition", "inline");
+    ctx.set("X-Content-Type-Options", "nosniff");
+    ctx.set("X-Preview-Truncated", String(!image && file.bytes.byteLength > PREVIEW_TEXT_BYTES));
+    ctx.body = Buffer.from(image ? file.bytes : file.bytes.subarray(0, PREVIEW_TEXT_BYTES));
+  });
+
   router.post("/sessions/:id/interrupt", auth, async (ctx) => {
     const result = await deps.sessions.interrupt(ctx.state.userId, ctx.params.id);
     if (result.kind === "not-found") {
@@ -201,7 +269,7 @@ export function createApp(deps: {
     }
   });
 
-  app.use(bodyParser());
+  app.use(bodyParser({ jsonLimit: `${bodyLimit(deps.limits)}b` }));
   app.use(router.routes()).use(router.allowedMethods());
   return app;
 }

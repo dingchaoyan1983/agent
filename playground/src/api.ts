@@ -36,16 +36,19 @@ export async function createSession(): Promise<string> {
   return (await res.json()).sessionId;
 }
 
+export const attachmentUrl = (sessionId: string, messageId: string, index: number, preview = false) =>
+  `/sessions/${sessionId}/messages/${messageId}/files/${index}${preview ? "/preview" : ""}`;
+
 export async function sendMessage(
   sessionId: string,
-  text: string,
+  input: { text: string; attachments: { name: string; data: string }[] },
   signal: AbortSignal,
   onEvent: (event: StreamEvent) => void,
 ): Promise<void> {
   const res = await fetch(`/sessions/${sessionId}/messages`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(input),
     signal,
   });
   if (!res.ok) throw await httpError(res);

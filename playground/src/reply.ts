@@ -14,7 +14,8 @@ export type ToolPart = {
 };
 export type Part = { kind: "text" | "reasoning"; key: string; text: string } | ToolPart;
 export type Reply = { parts: Part[]; status: ReplyStatus; forms: PendingForm[]; live?: boolean };
-export type Message = { role: "user"; text: string } | { role: "agent"; reply: Reply };
+export type Attachment = { name: string };
+export type Message = { role: "user"; text: string; id?: string; files?: Attachment[] } | { role: "agent"; reply: Reply };
 export type Block = { kind: "text"; text: string } | { kind: "work"; parts: Part[] };
 
 const TERMINAL: Partial<Record<string, ReplyStatus>> = {

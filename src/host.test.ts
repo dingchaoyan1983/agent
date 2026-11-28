@@ -132,6 +132,13 @@ describe("adaptSdk", () => {
     expect(calls.interrupt).toEqual([{ sessionID: "ses_1" }]);
   });
 
+  it("passes attachment files through to the SDK prompt", async () => {
+    const { calls, host } = stub();
+    const files = [{ uri: "data:text/plain;base64,aGk=", name: "a.md" }];
+    await host.sessions.prompt({ sessionId: "ses_1", text: "hi", files });
+    expect(calls.prompt).toEqual([{ sessionID: "ses_1", text: "hi", files }]);
+  });
+
   it("forwards Form replies and cancels to the SDK's session.form with SDK field names", async () => {
     const { calls, host } = stub();
     await host.forms.reply({ sessionId: "ses_1", formId: "frm_1", answer: { q0: "README.md" } });

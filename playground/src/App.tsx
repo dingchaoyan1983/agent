@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   createSession,
   deleteSession,
@@ -8,10 +8,13 @@ import {
   listSessions,
   provisionWorkspace,
   sendMessage,
+  attachmentUrl,
   setAdminToken,
   type SessionSummary,
 } from "./api.ts";
+import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { FormCard } from "./FormCard.tsx";
+import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { applyEvent, finishReply, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
@@ -33,6 +36,8 @@ export function App() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  const [pending, setPending] = useState<OutgoingAttachment[]>([]);
+  const [preview, setPreview] = useState<{ name: string; url: string; downloadUrl: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [older, setOlder] = useState<string | null>(null);
@@ -263,24 +268,36 @@ export function App() {
   const removeForm = (formId: string) =>
     setMessages((m) => updateLastAgent(m, (r) => ({ ...r, forms: r.forms.filter((f) => f.id !== formId) })));
 
+    const pick = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (pending.length + files.length > LIMITS.maxCount) return setError(`每条消息最多 ${LIMITS.maxCount} 个附件`);
+    const problem = files.map((file) => checkAttachment(file)).find(Boolean);
+    if (problem) return setError(problem);
+    const read = await Promise.all(files.map((file) => readAttachment(file)));
+    setPending((list) => [...list, ...read]);
+  };
+
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || !sessionId || busy || removing.current) return;
+    if ((!text && pending.length === 0) || !sessionId || busy || removing.current) return;
     const controller = new AbortController();
     abort.current = controller;
+    const attachments = pending;
     setInput("");
+    setPending([]);
     setError(null);
     setBusy(true);
     setFollowing(true);
     followingRef.current = true;
     setMessages((m) => [
       ...m,
-      { role: "user", text },
+      { role: "user", text, files: attachments.map((a) => ({ name: a.name })) },
       { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
     ]);
     try {
-      await sendMessage(sessionId, text, controller.signal, (event) =>
+      await sendMessage(sessionId, { text, attachments }, controller.signal, (event) =>
         setMessages((m) => updateLastAgent(m, (r) => applyEvent(r, event))),
       );
       setMessages((m) => updateLastAgent(m, (r) => finishReply(r, "failed")));
@@ -288,7 +305,10 @@ export function App() {
       const stopped = controller.signal.aborted;
       if (!stopped) {
         showError(err);
-        if (err instanceof HttpError) setInput(text);
+        if (err instanceof HttpError) {
+          setInput(text);
+          setPending(attachments);
+        }
       }
       setMessages((m) => updateLastAgent(m, (r) => finishReply(r, stopped ? "interrupted" : "failed")));
     } finally {
@@ -361,6 +381,31 @@ export function App() {
           m.role === "user" ? (
             <div key={i} className="user">
               {m.text}
+              {m.files?.map((a, i) => (
+                <span key={i} className="chip">
+                  {m.id && sessionId ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreview({
+                            name: a.name,
+                            url: attachmentUrl(sessionId, m.id ?? "", i, true),
+                            downloadUrl: attachmentUrl(sessionId, m.id ?? "", i),
+                          })
+                        }
+                      >
+                        📎 {a.name}
+                      </button>{" "}
+                      <a href={attachmentUrl(sessionId, m.id ?? "", i)} download={a.name}>
+                        下载
+                      </a>
+                    </>
+                  ) : (
+                    <>📎 {a.name}</>
+                  )}
+                </span>
+              ))}
             </div>
           ) : (
             <div key={i} className="agent">
@@ -390,14 +435,31 @@ export function App() {
         </button>
       )}
       {error && <p role="alert">{error}</p>}
+      {pending.length > 0 && (
+        <ul className="pending">
+          {pending.map((a, i) => (
+            <li key={i}>
+              {a.name}{" "}
+              <button type="button" onClick={() => setPending((list) => list.filter((_, j) => j !== i))}>
+                移除
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+            {preview && <AttachmentPreview {...preview} onClose={() => setPreview(null)} />}
       <form onSubmit={send}>
+                <label>
+          添加附件
+          <input type="file" multiple hidden accept={ACCEPT} onChange={pick} />
+        </label>
         <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy} placeholder="输入消息" />
         {busy ? (
           <button type="button" onClick={() => abort.current?.abort()}>
             停止生成
           </button>
         ) : (
-          <button type="submit" disabled={!input.trim()}>
+          <button type="submit" disabled={!input.trim() && pending.length === 0}>
             发送
           </button>
         )}

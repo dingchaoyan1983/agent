@@ -2,6 +2,7 @@ import type { Host, HostEvent, MessageQuery, SessionQuery } from "./host.ts";
 import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
 import type { Forms } from "./forms.ts";
+import type { PromptFile } from "./attachments.ts";
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
@@ -11,6 +12,12 @@ const sessionMissing = (err: unknown) =>
 const isRunning = (session: { time: { busy?: number; idle?: number } }) =>
   session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle);
 // shortcut: a crash that leaves busy without idle keeps the session at 409 until the SDK settles it; add a staleness threshold if that shows up.
+
+// Attachment bytes stay out of history; only names remain.
+const withoutAttachmentBytes = (message: unknown) => {
+  const { files, ...rest } = message as { files?: { name?: string }[] };
+  return files ? { ...rest, files: files.map((file) => ({ name: file.name })) } : message;
+};
 
 export const sessionOf = (event: HostEvent): string | undefined => event.data?.sessionID ?? event.data?.form?.sessionID;
 
@@ -42,7 +49,7 @@ export function createSessions(deps: {
     }
   };
 
-  const startRun = (userId: string, sessionId: string, text: string, signal: AbortSignal) => {
+  const startRun = (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }, signal: AbortSignal) => {
     const sse = openSse();
     void (async () => {
       const local = new AbortController();
@@ -62,7 +69,7 @@ export function createSessions(deps: {
             }
           }
         })();
-        await deps.host.sessions.prompt({ sessionId, text });
+        await deps.host.sessions.prompt({ sessionId, text: input.text, files: input.files });
         await pump;
       } catch (err) {
         console.error("prompt failed:", err);
@@ -82,7 +89,7 @@ export function createSessions(deps: {
   };
 
   // shortcut: in-process lock, valid for a single gateway instance (ADR-0001); use a shared lock if the gateway is ever scaled out.
-  const send = async (userId: string, sessionId: string, text: string, signal: AbortSignal): Promise<SendResult> => {
+  const send = async (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }, signal: AbortSignal): Promise<SendResult> => {
     const session = await owned(userId, sessionId);
     if (!session) return { kind: "not-found" };
     if (runningSessions.has(sessionId)) return { kind: "busy" };
@@ -92,7 +99,7 @@ export function createSessions(deps: {
       const mcp = await deps.mcp.prepare(userId, session.location.directory);
       if (mcp.kind === "auth-required") return { kind: "auth-required", servers: mcp.servers };
       if (mcp.kind === "unavailable") return { kind: "mcp-unavailable", servers: mcp.servers };
-      const sse = startRun(userId, sessionId, text, signal);
+      const sse = startRun(userId, sessionId, input, signal);
       streaming = true;
       return { kind: "started", sse };
     } finally {
@@ -139,7 +146,21 @@ export function createSessions(deps: {
     async history(userId: string, sessionId: string, query: MessageQuery) {
       if (!(await owned(userId, sessionId))) return { kind: "not-found" as const };
       const page = await deps.host.messages.list({ sessionId, ...query });
-      return { kind: "ok" as const, page };
+      return { kind: "ok" as const, page: { ...page, data: page.data.map(withoutAttachmentBytes) } };
+    },
+
+    async attachment(userId: string, sessionId: string, messageId: string, index: number) {
+      if (!(await owned(userId, sessionId))) return { kind: "not-found" as const };
+      let message: { type?: string; files?: { name?: string; data?: string }[] } | undefined;
+      try {
+        message = (await deps.host.messages.get({ sessionId, messageId })) as typeof message;
+      } catch (err) {
+        if (String(err).includes("NotFound")) return { kind: "not-found" as const };
+        throw err;
+      }
+      const file = message?.type === "user" ? message.files?.[index] : undefined;
+      if (!file?.data) return { kind: "not-found" as const };
+      return { kind: "ok" as const, name: file.name ?? "附件", bytes: new Uint8Array(Buffer.from(file.data, "base64")) };
     },
 
     async interrupt(userId: string, sessionId: string) {

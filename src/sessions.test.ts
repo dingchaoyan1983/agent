@@ -26,7 +26,7 @@ const sseOf = (result: SendResult) => {
 };
 
 const open = async (sessions: ReturnType<typeof makeSessions>, signal = new AbortController().signal) =>
-  sseOf(await sessions.send("alice", "ses_1", "hi", signal));
+  sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }, signal));
 
 const done = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } };
 
@@ -124,7 +124,7 @@ describe("run", () => {
     const fake = createFakeHost();
     fake.emit(done);
     await collect((await open(makeSessions(fake))).body);
-    expect(fake.log.prompts).toEqual([{ sessionId: "ses_1", text: "hi" }]);
+    expect(fake.log.prompts).toEqual([{ sessionId: "ses_1", text: "hi", files: [] }]);
   });
 });
 
@@ -157,7 +157,7 @@ describe("Forms during a Run", () => {
 
 describe("send", () => {
   const send = (sessions: ReturnType<typeof makeSessions>) =>
-    sessions.send("alice", "ses_1", "hi", new AbortController().signal);
+    sessions.send("alice", "ses_1", { text: "hi", files: [] }, new AbortController().signal);
 
   const recordingMcp = (result: McpResult = ready) => {
     const calls: unknown[][] = [];
@@ -277,11 +277,49 @@ describe("history", () => {
     expect(fake.log.messageQueries).toEqual([{ sessionId: "ses_1", limit: 200, order: "desc" }]);
   });
 
+  it("strips attachment bytes from the history, keeping file names", async () => {
+    const fake = createFakeHost({
+      messages: [{ type: "user", text: "看", files: [{ name: "a.md", data: "aGk=", mime: "text/plain" }] }],
+    });
+    const sessions = makeSessions(fake);
+    expect(await sessions.history("alice", "ses_1", {})).toEqual({
+      kind: "ok",
+      page: { data: [{ type: "user", text: "看", files: [{ name: "a.md" }] }], cursor: {} },
+    });
+  });
+
   it("rejects another user's session without querying the host", async () => {
     const fake = foreign();
     const sessions = makeSessions(fake);
     expect(await sessions.history("alice", "ses_1", {})).toEqual({ kind: "not-found" });
     expect(fake.log.messageQueries).toEqual([]);
+  });
+});
+
+describe("attachment", () => {
+  const message = { id: "msg_1", type: "user", text: "看", files: [{ name: "a.md", data: "aGk=", mime: "text/plain" }] };
+
+  it("returns the attachment bytes to the owner", async () => {
+    const fake = createFakeHost({ message });
+    expect(await makeSessions(fake).attachment("alice", "ses_1", "msg_1", 0)).toEqual({
+      kind: "ok",
+      name: "a.md",
+      bytes: new Uint8Array(Buffer.from("hi")),
+    });
+    expect(fake.log.messageGets).toEqual([{ sessionId: "ses_1", messageId: "msg_1" }]);
+  });
+
+  it("returns not-found for another user's session without reading the message", async () => {
+    const fake = createFakeHost({ message, session: { id: "ses_1", location: { directory: "/ws/bob" } } });
+    expect(await makeSessions(fake).attachment("alice", "ses_1", "msg_1", 0)).toEqual({ kind: "not-found" });
+    expect(fake.log.messageGets).toEqual([]);
+  });
+
+  it("returns not-found for an index outside the message or a non-user message", async () => {
+    const sessions = makeSessions(createFakeHost({ message }));
+    expect(await sessions.attachment("alice", "ses_1", "msg_1", 3)).toEqual({ kind: "not-found" });
+    const agent = makeSessions(createFakeHost({ message: { id: "msg_2", type: "assistant" } }));
+    expect(await agent.attachment("alice", "ses_1", "msg_2", 0)).toEqual({ kind: "not-found" });
   });
 });
 
@@ -353,7 +391,7 @@ describe("remove", () => {
   it("refuses to delete a session with a running Run", async () => {
     const fake = createFakeHost();
     const sessions = makeSessions(fake);
-    const open = sseOf(await sessions.send("alice", "ses_1", "hi", new AbortController().signal));
+    const open = sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }, new AbortController().signal));
     expect(await sessions.remove("alice", "ses_1")).toEqual({ kind: "busy" });
     expect(fake.log.removes).toEqual([]);
     fake.emit(done);

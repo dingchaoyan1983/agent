@@ -13,6 +13,8 @@ const schema = z
     TOKEN_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "TOKEN_KEY 需要 64 位十六进制字符"),
     MODEL_PROVIDER: z.string().min(1),
     MODEL_ID: z.string().min(1),
+    ATTACHMENT_MAX_MB: z.coerce.number().positive().max(20, "SDK 单个附件上限为 20 MB").default(5),
+    ATTACHMENT_MAX_COUNT: z.coerce.number().int().positive().max(20, "每条消息最多 20 个附件").default(4),
   })
   .refine((c) => Object.hasOwn(table, c.MODEL_PROVIDER) && Object.hasOwn(table[c.MODEL_PROVIDER].models, c.MODEL_ID), {
     message: "MODEL_PROVIDER / MODEL_ID 不在 providers.ts 的白名单中",

@@ -28,6 +28,10 @@ _避免_：turn、execution
 Session 内的一条记录，包括用户消息、Agent 回复、Run 结束标记以及工具调用等。用户看到的历史即某 Session 的消息列表。
 _避免_：event、log
 
+**附件**：
+随某条用户消息一起提交的内容（图片或文本类文件），只属于该消息，不写入 Workspace。与 Workspace 中 Agent 可读写的文件不同。
+_避免_：文件、上传文件、file
+
 **Form**：
 Agent 在 Run 中向用户发起、需要用户回答才能继续的一组问题。
 _避免_：question（那是创建 Form 的工具名）、popup
