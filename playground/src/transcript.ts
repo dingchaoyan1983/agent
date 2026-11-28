@@ -9,7 +9,7 @@ type RawPart = {
     status?: string;
     input?: { agent?: unknown; description?: unknown; subagent_type?: unknown };
     content?: { type: string; text?: string }[];
-    metadata?: { files?: { patch?: string }[] };
+    metadata?: { files?: { patch?: string }[]; sessionID?: unknown };
     error?: { message?: string };
   };
 };
@@ -42,6 +42,7 @@ const partsOf = (content: RawPart[]): Part[] =>
       const status = state.status === "completed" ? "done" : state.status === "failed" ? "failed" : "running";
       const input = state.input ?? {};
       const agent = typeof input.agent === "string" ? input.agent : input.subagent_type;
+      const subagentSessionID = state.metadata?.sessionID;
       return [
         {
           kind: "tool",
@@ -53,6 +54,7 @@ const partsOf = (content: RawPart[]): Part[] =>
           error: state.error?.message,
           ...(typeof input.description === "string" ? { description: input.description } : {}),
           ...(typeof agent === "string" ? { agent } : {}),
+          ...(typeof subagentSessionID === "string" ? { subagentSessionID } : {}),
         },
       ];
     }

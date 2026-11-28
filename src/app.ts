@@ -63,6 +63,7 @@ export function createApp(deps: {
       userId: string,
       query: { limit?: number; cursor?: string; search?: string; archived?: boolean },
     ): Promise<{ kind: "ok"; page: unknown }>;
+    status(userId: string): Promise<{ running: string[] }>;
     remove(userId: string, sessionId: string): Promise<{ kind: "done" } | { kind: "busy" }>;
   };
   forms: Pick<Forms, "reply" | "cancel">;
@@ -114,6 +115,10 @@ export function createApp(deps: {
       }
       throw err;
     }
+  });
+
+  router.get("/sessions/status", auth, async (ctx) => {
+    ctx.body = await deps.sessions.status(ctx.state.userId);
   });
 
   router.post("/sessions", auth, async (ctx) => {

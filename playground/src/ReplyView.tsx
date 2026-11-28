@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { toBlocks, type Part, type ToolPart } from "./reply.ts";
+import { toBlocks, isSubagentPart, type Part, type ToolPart } from "./reply.ts";
 import { revealStep } from "./typing.ts";
 
 const TICK_MS = 20;
@@ -11,9 +11,6 @@ const lineClass = (line: string) =>
   line.startsWith("+") && !line.startsWith("+++") ? "add" : line.startsWith("-") && !line.startsWith("---") ? "del" : undefined;
 
 const titleCase = (id: string) => id.charAt(0).toUpperCase() + id.slice(1);
-
-const isSubagent = (part: Part) =>
-  part.kind === "tool" && (part.name === "task" || part.name === "subagent" || Boolean(part.agent || part.description));
 
 function Diff({ patch }: { patch: string }) {
   return (
@@ -27,17 +24,29 @@ function Diff({ patch }: { patch: string }) {
   );
 }
 
-function PartView({ part }: { part: Part }) {
-  if (part.kind === "tool" && isSubagent(part)) {
-    return (
-      <div className="subagent">
-        ↳ {part.agent ? titleCase(part.agent) : "Subagent"} {TOOL_STATUS[part.status]}
-        {part.description && ` · ${part.description}`}
-        {part.error && `：${part.error}`}
-      </div>
-    );
-  }
+function PartView({
+  part,
+  running,
+  liveSubagentId,
+}: {
+  part: Part;
+  running: Set<string>;
+  liveSubagentId: string | null;
+}) {
   if (part.kind === "tool") {
+    if (isSubagentPart(part)) {
+      const active =
+        part.id === liveSubagentId &&
+        (part.status === "running" || (part.subagentSessionID !== undefined && running.has(part.subagentSessionID)));
+      return (
+        <div className="subagent">
+          {active && <span className="spinner" aria-label="运行中" />}↳{" "}
+          {part.agent ? titleCase(part.agent) : "Subagent"} {TOOL_STATUS[active ? "running" : part.status]}
+          {part.description && ` · ${part.description}`}
+          {part.error && `：${part.error}`}
+        </div>
+      );
+    }
     return (
       <div className="tool">
         <div>
@@ -54,9 +63,9 @@ function PartView({ part }: { part: Part }) {
   return <>{part.text}</>;
 }
 
-function WorkGroup({ parts }: { parts: Part[] }) {
-  const tasks = parts.filter((part): part is ToolPart => isSubagent(part));
-  const rest = parts.filter((part) => !isSubagent(part));
+function WorkGroup({ parts, running, liveSubagentId }: { parts: Part[]; running: Set<string>; liveSubagentId: string | null }) {
+  const tasks = parts.filter((part): part is ToolPart => isSubagentPart(part));
+  const rest: Part[] = parts.filter((part) => !isSubagentPart(part));
   const tools = rest.flatMap((part) => (part.kind === "tool" ? [part] : []));
   const edits = tools.filter((tool) => EDIT_TOOLS.has(tool.name)).length;
   const thoughts = rest.filter((part) => part.kind === "reasoning").length;
@@ -71,13 +80,13 @@ function WorkGroup({ parts }: { parts: Part[] }) {
   return (
     <>
       {tasks.map((part) => (
-        <PartView key={part.id} part={part} />
+        <PartView key={part.id} part={part} running={running} liveSubagentId={liveSubagentId} />
       ))}
       {rest.length > 0 && (
         <details className="work">
           <summary>{summary}</summary>
           {rest.map((part, i) => (
-            <PartView key={i} part={part} />
+            <PartView key={i} part={part} running={running} liveSubagentId={liveSubagentId} />
           ))}
         </details>
       )}
@@ -118,10 +127,14 @@ function TypedText({ text, animate }: { text: string; animate: boolean }) {
 
 export function ReplyBody({
   parts,
+  running,
+  liveSubagentId,
   live = false,
   interrupted = false,
 }: {
   parts: Part[];
+  running: Set<string>;
+  liveSubagentId: string | null;
   live?: boolean;
   interrupted?: boolean;
 }) {
@@ -135,7 +148,7 @@ export function ReplyBody({
             <TypedText text={block.text} animate={live && !interrupted && i === lastText} />
           </span>
         ) : (
-          <WorkGroup key={i} parts={block.parts} />
+          <WorkGroup key={i} parts={block.parts} running={running} liveSubagentId={liveSubagentId} />
         ),
       )}
     </>

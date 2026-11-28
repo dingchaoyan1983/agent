@@ -127,8 +127,16 @@ export function createSessions(deps: {
         createdAt: s.time.created,
         updatedAt: s.time.updated,
         archived: s.time.archived,
+        running: isRunning(s),
       }));
       return { kind: "ok" as const, page: { data, cursor: page.cursor } };
+    },
+
+    async status(userId: string) {
+      const directory = deps.directoryOf(userId);
+      if (!directory) return { running: [] };
+      const page = await deps.host.sessions.list({ directory, limit: 200 });
+      return { running: page.data.filter(isRunning).map((s) => s.id) };
     },
 
     async remove(userId: string, sessionId: string) {

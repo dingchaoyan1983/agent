@@ -13,8 +13,11 @@ export type ToolPart = {
   error?: string;
   agent?: string;
   description?: string;
+  subagentSessionID?: string;
 };
 export type Part = { kind: "text" | "reasoning"; key: string; text: string } | ToolPart;
+export const isSubagentPart = (part: Part) =>
+  part.kind === "tool" && (part.name === "task" || part.name === "subagent" || Boolean(part.agent || part.description));
 export type Reply = { parts: Part[]; status: ReplyStatus; forms: PendingForm[]; live?: boolean };
 export type Attachment = { name: string };
 export type Message = { role: "user"; text: string; id?: string; files?: Attachment[] } | { role: "agent"; reply: Reply };
@@ -60,10 +63,17 @@ export function applyEvent(reply: Reply, event: StreamEvent): Reply {
     return updateTool(reply, data.id, {
       ...(typeof input.description === "string" ? { description: input.description } : {}),
       ...(typeof agent === "string" ? { agent } : {}),
+      ...(typeof input.sessionID === "string" ? { subagentSessionID: input.sessionID } : {}),
     });
   }
   if (event.type === "session.tool.success") {
-    return updateTool(reply, data.id, { status: "done", output: contentText(data.content), patches: patchesOf(data.metadata) });
+    const subagentSessionID = data.metadata?.sessionID;
+    return updateTool(reply, data.id, {
+      status: "done",
+      output: contentText(data.content),
+      patches: patchesOf(data.metadata),
+      ...(typeof subagentSessionID === "string" ? { subagentSessionID } : {}),
+    });
   }
   if (event.type === "session.tool.failed") return updateTool(reply, data.id, { status: "failed", error: data.error?.message });
   if (event.type === "form.created") {

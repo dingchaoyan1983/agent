@@ -43,7 +43,7 @@ describe("applyEvent", () => {
     let reply = applyEvent(streaming, { type: "session.tool.input.started", data: { id: "call_1", name: "subagent" } });
     reply = applyEvent(reply, {
       type: "session.tool.called",
-      data: { id: "call_1", input: { description: "Standards review", agent: "general" } },
+      data: { id: "call_1", input: { description: "Standards review", agent: "general", sessionID: "ses_child" } },
     });
     expect(reply.parts).toEqual([
       {
@@ -54,6 +54,7 @@ describe("applyEvent", () => {
         patches: [],
         agent: "general",
         description: "Standards review",
+        subagentSessionID: "ses_child",
       },
     ]);
   });

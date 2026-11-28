@@ -348,8 +348,8 @@ describe("list", () => {
       kind: "ok",
       page: {
         data: [
-          { id: "ses_1", title: "杭州周末行程规划", createdAt: 1, updatedAt: 2, archived: 5 },
-          { id: "ses_2", title: "未命名", createdAt: 3, updatedAt: 4, archived: undefined },
+          { id: "ses_1", title: "杭州周末行程规划", createdAt: 1, updatedAt: 2, archived: 5, running: false },
+          { id: "ses_2", title: "未命名", createdAt: 3, updatedAt: 4, archived: undefined, running: false },
         ],
         cursor: {},
       },
@@ -367,6 +367,33 @@ describe("list", () => {
       directoryOf: () => undefined,
     });
     expect(await sessions.list("alice", {})).toEqual({ kind: "ok", page: { data: [], cursor: {} } });
+    expect(fake.log.sessionList).toEqual([]);
+  });
+});
+
+describe("status", () => {
+  it("returns the ids of sessions with a Run still in flight", async () => {
+    const fake = createFakeHost({
+      sessions: [
+        { id: "ses_1", time: { created: 1, updated: 2, busy: 3, idle: 2 } },
+        { id: "ses_2", time: { created: 1, updated: 4, busy: 3, idle: 3 } },
+        { id: "ses_child", time: { created: 1, updated: 5, busy: 5 } },
+      ],
+    });
+    expect(await makeSessions(fake).status("alice")).toEqual({ running: ["ses_1", "ses_child"] });
+    expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 200 }]);
+  });
+
+  it("returns no running sessions without a Workspace", async () => {
+    const fake = createFakeHost();
+    const sessions = createSessions({
+      host: fake.host,
+      mcp: { prepare: async () => ready },
+      forms: createForms({ host: fake.host }),
+      model: { providerID: "p", id: "m" },
+      directoryOf: () => undefined,
+    });
+    expect(await sessions.status("alice")).toEqual({ running: [] });
     expect(fake.log.sessionList).toEqual([]);
   });
 });

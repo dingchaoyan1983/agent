@@ -8,6 +8,7 @@ import {
   listSessions,
   provisionWorkspace,
   sendMessage,
+  sessionStatus,
   attachmentUrl,
   setAdminToken,
   type SessionSummary,
@@ -15,7 +16,7 @@ import {
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { FormCard } from "./FormCard.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
-import { applyEvent, finishReply, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
+import { applyEvent, finishReply, isSubagentPart, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
@@ -44,6 +45,7 @@ export function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionsCursor, setSessionsCursor] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
+  const [running, setRunning] = useState<Set<string>>(new Set());
   const abort = useRef<AbortController | null>(null);
   const raw = useRef<unknown[]>([]);
   const sessionRef = useRef<string | null>(null);
@@ -113,6 +115,26 @@ export function App() {
   }, [sessions, sessionsCursor]);
 
   useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let alive = true;
+    const tick = async () => {
+      if (document.hidden) return;
+      try {
+        const { running } = await sessionStatus();
+        if (alive) setRunning(new Set(running));
+      } catch {
+        // status is best-effort; a failed poll must not interrupt the user
+      }
+    };
+    void tick();
+    const timer = window.setInterval(tick, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [ready]);
 
   useEffect(() => {
     const section = transcript.current;
@@ -339,6 +361,17 @@ export function App() {
 
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
   const lastAgent = visible.map((m) => m.role).lastIndexOf("agent");
+  const liveSubagentId = (() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.role !== "agent") continue;
+      for (let j = message.reply.parts.length - 1; j >= 0; j--) {
+        const part = message.reply.parts[j];
+        if (part.kind === "tool" && isSubagentPart(part)) return part.id;
+      }
+    }
+    return null;
+  })();
   const stranded = !busy && needsInterrupt(messages);
 
   const onScroll = (el: HTMLElement) => {
@@ -359,6 +392,7 @@ export function App() {
         sessions={sessions}
         current={sessionId}
         busy={busy}
+        running={running}
         cursor={sessionsCursor}
         onOpen={openSession}
         onDelete={removeSession}
@@ -411,6 +445,8 @@ export function App() {
             <div key={i} className="agent">
               <ReplyBody
                 parts={m.reply.parts}
+                running={running}
+                liveSubagentId={liveSubagentId}
                 live={m.reply.live === true && i === lastAgent}
                 interrupted={m.reply.status === "interrupted"}
               />

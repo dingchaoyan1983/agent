@@ -109,8 +109,21 @@ export async function interrupt(sessionId: string): Promise<void> {
   if (!res.ok) throw await httpError(res);
 }
 
-export type SessionSummary = { id: string; title: string; createdAt: number; updatedAt: number; archived?: number };
+export type SessionSummary = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  archived?: number;
+  running?: boolean;
+};
 export type SessionPage = { data: SessionSummary[]; cursor: { previous?: string; next?: string } };
+
+export async function sessionStatus(): Promise<{ running: string[] }> {
+  const res = await fetch("/sessions/status");
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
 
 export async function listSessions(query: { limit?: number; cursor?: string } = {}): Promise<SessionPage> {
   const params = new URLSearchParams();
