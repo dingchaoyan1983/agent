@@ -45,7 +45,6 @@ export function createApp(deps: {
       userId: string,
       sessionId: string,
       input: { text: string; files: PromptFile[] },
-      signal: AbortSignal,
     ): Promise<SendResult>;
     history(
       userId: string,
@@ -63,7 +62,9 @@ export function createApp(deps: {
       userId: string,
       query: { limit?: number; cursor?: string; search?: string; archived?: boolean },
     ): Promise<{ kind: "ok"; page: unknown }>;
-    status(userId: string): Promise<{ running: string[] }>;
+    events(
+      userId: string,
+    ): Promise<{ headers: Record<string, string>; body: NodeJS.ReadableStream & { destroy(): void } } | undefined>;
     remove(userId: string, sessionId: string): Promise<{ kind: "done" } | { kind: "busy" }>;
   };
   forms: Pick<Forms, "reply" | "cancel">;
@@ -117,8 +118,17 @@ export function createApp(deps: {
     }
   });
 
-  router.get("/sessions/status", auth, async (ctx) => {
-    ctx.body = await deps.sessions.status(ctx.state.userId);
+  router.get("/sessions/events", auth, async (ctx) => {
+    const stream = await deps.sessions.events(ctx.state.userId);
+    if (!stream) {
+      ctx.status = 404;
+      ctx.body = { error: "workspace not initialized" };
+      return;
+    }
+    ctx.status = 200;
+    ctx.set(stream.headers);
+    ctx.body = stream.body;
+    ctx.req.on("close", () => stream.body.destroy());
   });
 
   router.post("/sessions", auth, async (ctx) => {
@@ -140,12 +150,10 @@ export function createApp(deps: {
       return;
     }
     const controller = new AbortController();
-    ctx.res.on("close", () => controller.abort());
     const result = await deps.sessions.send(
       ctx.state.userId,
       ctx.params.id,
       { text: parsed.data.text, files: files.files },
-      controller.signal,
     );
     switch (result.kind) {
       case "not-found":

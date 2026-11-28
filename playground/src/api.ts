@@ -119,12 +119,6 @@ export type SessionSummary = {
 };
 export type SessionPage = { data: SessionSummary[]; cursor: { previous?: string; next?: string } };
 
-export async function sessionStatus(): Promise<{ running: string[] }> {
-  const res = await fetch("/sessions/status");
-  if (!res.ok) throw await httpError(res);
-  return res.json();
-}
-
 export async function listSessions(query: { limit?: number; cursor?: string } = {}): Promise<SessionPage> {
   const params = new URLSearchParams();
   if (query.limit !== undefined) params.set("limit", String(query.limit));

@@ -5,6 +5,7 @@ export function SessionList({
   current,
   busy,
   running,
+  live,
   cursor,
   onOpen,
   onDelete,
@@ -14,6 +15,7 @@ export function SessionList({
   current: string | null;
   busy: boolean;
   running: Set<string>;
+  live: boolean;
   cursor: string | null;
   onOpen: (id: string) => void;
   onDelete: (session: SessionSummary) => void;
@@ -28,11 +30,10 @@ export function SessionList({
             <button
               className="session"
               onClick={() => onOpen(s.id)}
-              disabled={busy}
               aria-current={s.id === current ? "page" : undefined}
             >
               <span className="session-title">
-                {(running.has(s.id) || s.running) && <span className="spinner" aria-label="运行中" />}
+                {(running.has(s.id) || (!live && s.running)) && <span className="spinner" aria-label="运行中" />}
                 {s.title || "未命名"}
               </span>
               <small>{new Date(s.updatedAt).toLocaleString()}</small>

@@ -25,8 +25,8 @@ const sseOf = (result: SendResult) => {
   return result.sse;
 };
 
-const open = async (sessions: ReturnType<typeof makeSessions>, signal = new AbortController().signal) =>
-  sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }, signal));
+const open = async (sessions: ReturnType<typeof makeSessions>) =>
+  sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }));
 
 const done = { type: "session.execution.succeeded", data: { sessionID: "ses_1" } };
 
@@ -112,12 +112,14 @@ describe("run", () => {
     expect(fake.log.interrupts).toEqual([]);
   });
 
-  it("interrupts the OpenCode run when the client disconnects before it ends", async () => {
+  it("does not interrupt the OpenCode run when the client disconnects", async () => {
     const fake = createFakeHost();
-    const controller = new AbortController();
-    controller.abort();
-    await collect((await open(makeSessions(fake), controller.signal)).body);
-    expect(fake.log.interrupts).toEqual(["ses_1"]);
+    const body = (await open(makeSessions(fake))).body;
+    body.destroy();
+    fake.emit(done);
+    fake.end();
+    await tick();
+    expect(fake.log.interrupts).toEqual([]);
   });
 
   it("prompts the Session with the user's text", async () => {
@@ -157,7 +159,7 @@ describe("Forms during a Run", () => {
 
 describe("send", () => {
   const send = (sessions: ReturnType<typeof makeSessions>) =>
-    sessions.send("alice", "ses_1", { text: "hi", files: [] }, new AbortController().signal);
+    sessions.send("alice", "ses_1", { text: "hi", files: [] });
 
   const recordingMcp = (result: McpResult = ready) => {
     const calls: unknown[][] = [];
@@ -371,20 +373,45 @@ describe("list", () => {
   });
 });
 
-describe("status", () => {
-  it("returns the ids of sessions with a Run still in flight", async () => {
+describe("events", () => {
+  it("sends a running snapshot and forwards Run state changes for the Workspace", async () => {
     const fake = createFakeHost({
       sessions: [
-        { id: "ses_1", time: { created: 1, updated: 2, busy: 3, idle: 2 } },
-        { id: "ses_2", time: { created: 1, updated: 4, busy: 3, idle: 3 } },
-        { id: "ses_child", time: { created: 1, updated: 5, busy: 5 } },
+        { id: "ses_1", location: { directory: "/ws/alice" }, time: { created: 1, updated: 2, busy: 3, idle: 2 } },
       ],
     });
-    expect(await makeSessions(fake).status("alice")).toEqual({ running: ["ses_1", "ses_child"] });
-    expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 200 }]);
+    const sse = (await makeSessions(fake).events("alice"))!;
+    const chunks: string[] = [];
+    sse.body.on("data", (chunk) => chunks.push(String(chunk)));
+    fake.emit(
+      { type: "session.execution.started", data: { sessionID: "ses_1" } },
+      { type: "session.execution.succeeded", data: { sessionID: "ses_1" } },
+      { type: "session.text.delta", data: { sessionID: "ses_1", delta: "x" } },
+    );
+    await tick();
+    const out = chunks.join("");
+    expect(out).toContain('"type":"session.running"');
+    expect(out).toContain('"running":["ses_1"]');
+    expect(out).toContain('"type":"session.execution.started"');
+    expect(out).toContain('"type":"session.execution.succeeded"');
+    expect(out).not.toContain('"delta":"x"');
+    sse.body.destroy();
+    fake.end();
   });
 
-  it("returns no running sessions without a Workspace", async () => {
+  it("drops Run state changes from another Workspace", async () => {
+    const fake = createFakeHost({ session: { id: "ses_1", location: { directory: "/ws/bob" } } });
+    const sse = (await makeSessions(fake).events("alice"))!;
+    const chunks: string[] = [];
+    sse.body.on("data", (chunk) => chunks.push(String(chunk)));
+    fake.emit({ type: "session.execution.started", data: { sessionID: "ses_1" } });
+    await tick();
+    expect(chunks.join("")).not.toContain("session.execution.started");
+    sse.body.destroy();
+    fake.end();
+  });
+
+  it("returns no stream without a Workspace", async () => {
     const fake = createFakeHost();
     const sessions = createSessions({
       host: fake.host,
@@ -393,8 +420,7 @@ describe("status", () => {
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
     });
-    expect(await sessions.status("alice")).toEqual({ running: [] });
-    expect(fake.log.sessionList).toEqual([]);
+    expect(await sessions.events("alice")).toBeUndefined();
   });
 });
 
@@ -418,7 +444,7 @@ describe("remove", () => {
   it("refuses to delete a session with a running Run", async () => {
     const fake = createFakeHost();
     const sessions = makeSessions(fake);
-    const open = sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }, new AbortController().signal));
+    const open = sseOf(await sessions.send("alice", "ses_1", { text: "hi", files: [] }));
     expect(await sessions.remove("alice", "ses_1")).toEqual({ kind: "busy" });
     expect(fake.log.removes).toEqual([]);
     fake.emit(done);

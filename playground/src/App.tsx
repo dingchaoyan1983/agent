@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 import {
   createSession,
   deleteSession,
@@ -8,7 +8,6 @@ import {
   listSessions,
   provisionWorkspace,
   sendMessage,
-  sessionStatus,
   attachmentUrl,
   setAdminToken,
   type SessionSummary,
@@ -19,7 +18,8 @@ import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachmen
 import { applyEvent, finishReply, latestSubagentIds, updateLastAgent, type Message, type ReplyStatus } from "./reply.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
-import { mergeOlder, needsInterrupt, toMessages } from "./transcript.ts";
+import { needsInterrupt } from "./transcript.ts";
+import { createMessageStore } from "./messageStore.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
 // shortcut: one key per browser; a second user on the same browser overwrites it and falls back to a new Session.
@@ -35,23 +35,21 @@ export function App() {
   const [token, setToken] = useState("");
   const [ready, setReady] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [pending, setPending] = useState<OutgoingAttachment[]>([]);
   const [preview, setPreview] = useState<{ name: string; url: string; downloadUrl: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busySession, setBusySession] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [older, setOlder] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [sessionsCursor, setSessionsCursor] = useState<string | null>(null);
   const [following, setFollowing] = useState(true);
   const [running, setRunning] = useState<Set<string>>(new Set());
-  const abort = useRef<AbortController | null>(null);
-  const raw = useRef<unknown[]>([]);
+  const [statusLive, setStatusLive] = useState(false);
+  const store = useRef(createMessageStore()).current;
+  const aborts = useRef(new Map<string, AbortController>());
   const sessionRef = useRef<string | null>(null);
   const loadingOlder = useRef(false);
   const loadingMore = useRef(false);
-  const loadSeq = useRef(0);
   const refreshSeq = useRef(0);
   const sessionsRef = useRef<SessionSummary[]>([]);
   const sessionsCursorRef = useRef<string | null>(null);
@@ -61,6 +59,10 @@ export function App() {
   const transcript = useRef<HTMLElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
+  const entry = useSyncExternalStore(store.subscribe, () => store.get(sessionId ?? ""));
+  const messages = entry?.messages ?? [];
+  const older = entry?.older ?? null;
+
   useEffect(() => {
     if (following) bottom.current?.scrollIntoView({ block: "end" });
   }, [messages, following]);
@@ -68,7 +70,7 @@ export function App() {
   const showError = (err: unknown) => {
     setError(errorText(err));
     if (err instanceof HttpError && err.status === 401) {
-      abort.current?.abort();
+      for (const controller of aborts.current.values()) controller.abort();
       setReady(false);
     }
   };
@@ -85,6 +87,7 @@ export function App() {
       const saved = localStorage.getItem(SESSION_KEY);
       if (saved) {
         try {
+          remember(saved);
           await loadSession(saved);
           setReady(true);
           void refreshSessions();
@@ -94,10 +97,9 @@ export function App() {
           localStorage.removeItem(SESSION_KEY);
         }
       }
-      remember(await createSession());
-      raw.current = [];
-      setMessages([]);
-      setOlder(null);
+      const created = await createSession();
+      remember(created);
+      store.load(created, [], null);
       setReady(true);
       void refreshSessions();
     } catch (err) {
@@ -117,24 +119,35 @@ export function App() {
   useEffect(() => () => window.clearTimeout(refreshTimer.current), []);
 
   useEffect(() => {
-    if (!ready) return;
-    let alive = true;
-    const tick = async () => {
-      if (document.hidden) return;
-      try {
-        const { running } = await sessionStatus();
-        if (alive) setRunning(new Set(running));
-      } catch {
-        // status is best-effort; a failed poll must not interrupt the user
-      }
-    };
-    void tick();
-    const timer = window.setInterval(tick, 3000);
+    const controllers = aborts.current;
     return () => {
-      alive = false;
-      window.clearInterval(timer);
+      for (const controller of controllers.values()) controller.abort();
     };
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const source = new EventSource("/sessions/events");
+    source.onmessage = (e) => {
+      const event = JSON.parse(e.data) as { type: string; data?: { sessionID?: string; running?: string[] } };
+      if (event.type === "session.running") {
+        setRunning(new Set(event.data?.running ?? []));
+        setStatusLive(true);
+        return;
+      }
+      const id = event.data?.sessionID;
+      if (!id) return;
+      setRunning((prev) => {
+        const next = new Set(prev);
+        if (event.type === "session.execution.started") next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    };
+    return () => source.close();
   }, [ready]);
+
+  const sessionRunning = sessionId !== null && running.has(sessionId);
 
   useEffect(() => {
     const section = transcript.current;
@@ -154,13 +167,11 @@ export function App() {
   };
 
   const newSession = async () => {
-    loadSeq.current += 1;
     setError(null);
     try {
-      remember(await createSession());
-      raw.current = [];
-      setMessages([]);
-      setOlder(null);
+      const created = await createSession();
+      remember(created);
+      store.load(created, [], null);
       void refreshSessions();
     } catch (err) {
       showError(err);
@@ -173,10 +184,7 @@ export function App() {
     loadingOlder.current = true;
     try {
       const page = await history(id, { cursor: older, limit: PAGE, order: "desc" });
-      if (sessionRef.current !== id) return;
-      raw.current = mergeOlder(raw.current, page.data);
-      setMessages(toMessages(raw.current, true));
-      setOlder(cursorAfter(page.data, PAGE, page.cursor.previous));
+      store.prepend(id, page.data, cursorAfter(page.data, PAGE, page.cursor.previous));
     } catch (err) {
       showError(err);
     } finally {
@@ -190,7 +198,10 @@ export function App() {
       const limit = Math.min(Math.max(SESSIONS_PAGE, sessionsRef.current.length), 200);
       const page = await listSessions({ limit });
       if (seq !== refreshSeq.current) return;
-      setSessions(page.data);
+      setSessions((prev) => {
+        const seen = new Set(page.data.map((s) => s.id));
+        return [...page.data, ...prev.filter((s) => !seen.has(s.id))];
+      });
       const next = cursorAfter(page.data, limit, page.cursor.previous);
       setSessionsCursor(next ?? (page.data.length > 0 ? sessionsCursorRef.current : null));
     } catch (err) {
@@ -224,18 +235,15 @@ export function App() {
   };
 
   const loadSession = async (id: string) => {
-    const seq = ++loadSeq.current;
     const page = await history(id, { limit: PAGE, order: "desc" });
-    if (seq !== loadSeq.current) return;
-    remember(id);
-    raw.current = page.data;
-    setMessages(toMessages(raw.current, true));
-    setOlder(cursorAfter(page.data, PAGE, page.cursor.previous));
+    store.load(id, page.data, cursorAfter(page.data, PAGE, page.cursor.previous));
   };
 
   const openSession = async (id: string) => {
-    if (busy || id === sessionId) return;
+    if (id === sessionId) return;
     setError(null);
+    remember(id);
+    if (store.get(id)) return;
     try {
       await loadSession(id);
     } catch (err) {
@@ -251,14 +259,11 @@ export function App() {
     try {
       await deleteSession(session.id);
       setSessions((prev) => prev.filter((s) => s.id !== session.id));
+      store.clear(session.id);
       if (session.id === sessionId) {
-        loadSeq.current += 1;
         sessionRef.current = null;
         setSessionId(null);
         localStorage.removeItem(SESSION_KEY);
-        raw.current = [];
-        setMessages([]);
-        setOlder(null);
         await newSession();
       } else {
         void refreshSessions();
@@ -272,23 +277,26 @@ export function App() {
 
   const interruptRun = async () => {
     if (!sessionId) return;
+    aborts.current.get(sessionId)?.abort();
     try {
       await interrupt(sessionId);
-      setMessages((m) => {
+      store.apply(sessionId, (m) => {
         const closed = updateLastAgent(m, (r) => finishReply(r, "interrupted"));
         const last = closed.at(-1);
         return last?.role === "user"
           ? [...closed, { role: "agent", reply: { parts: [], status: "interrupted", forms: [] } }]
           : closed;
       });
-      setBusy(false);
+      setBusySession((cur) => (cur === sessionId ? null : cur));
     } catch (err) {
       showError(err);
     }
   };
 
-  const removeForm = (formId: string) =>
-    setMessages((m) => updateLastAgent(m, (r) => ({ ...r, forms: r.forms.filter((f) => f.id !== formId) })));
+  const removeForm = (formId: string) => {
+    if (!sessionId) return;
+    store.apply(sessionId, (m) => updateLastAgent(m, (r) => ({ ...r, forms: r.forms.filter((f) => f.id !== formId) })));
+  };
 
     const pick = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -303,39 +311,40 @@ export function App() {
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if ((!text && pending.length === 0) || !sessionId || busy || removing.current) return;
+    const id = sessionId;
+    if ((!text && pending.length === 0) || !id || busySession === id || removing.current) return;
     const controller = new AbortController();
-    abort.current = controller;
+    aborts.current.set(id, controller);
     const attachments = pending;
     setInput("");
     setPending([]);
     setError(null);
-    setBusy(true);
+    setBusySession(id);
     setFollowing(true);
     followingRef.current = true;
-    setMessages((m) => [
+    store.apply(id, (m) => [
       ...m,
       { role: "user", text, files: attachments.map((a) => ({ name: a.name })) },
       { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
     ]);
     try {
-      await sendMessage(sessionId, { text, attachments }, controller.signal, (event) =>
-        setMessages((m) => updateLastAgent(m, (r) => applyEvent(r, event))),
-      );
-      setMessages((m) => updateLastAgent(m, (r) => finishReply(r, "failed")));
+      await sendMessage(id, { text, attachments }, controller.signal, (event) => {
+        store.apply(id, (m) => updateLastAgent(m, (r) => applyEvent(r, event)));
+      });
+      store.apply(id, (m) => updateLastAgent(m, (r) => finishReply(r, "failed")));
     } catch (err) {
       const stopped = controller.signal.aborted;
-      if (!stopped) {
+      if (sessionRef.current === id && !stopped) {
         showError(err);
         if (err instanceof HttpError) {
           setInput(text);
           setPending(attachments);
         }
       }
-      setMessages((m) => updateLastAgent(m, (r) => finishReply(r, stopped ? "interrupted" : "failed")));
+      store.apply(id, (m) => updateLastAgent(m, (r) => finishReply(r, stopped ? "interrupted" : "failed")));
     } finally {
-      abort.current = null;
-      setBusy(false);
+      aborts.current.delete(id);
+      setBusySession((cur) => (cur === id ? null : cur));
       void refreshSessions();
       refreshLater();
     }
@@ -359,10 +368,12 @@ export function App() {
     );
   }
 
+  const busy = sessionId !== null && (aborts.current.has(sessionId) || busySession === sessionId);
+  const runningHere = busy || sessionRunning;
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
   const lastAgent = visible.map((m) => m.role).lastIndexOf("agent");
   const liveSubagentIds = latestSubagentIds(messages);
-  const stranded = !busy && needsInterrupt(messages);
+  const stranded = !runningHere && needsInterrupt(messages);
 
   const onScroll = (el: HTMLElement) => {
     const follow = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
@@ -383,6 +394,7 @@ export function App() {
         current={sessionId}
         busy={busy}
         running={running}
+        live={statusLive}
         cursor={sessionsCursor}
         onOpen={openSession}
         onDelete={removeSession}
@@ -391,13 +403,11 @@ export function App() {
       <main>
         <header>
         <h1>bv-agent playground</h1>
-        <button onClick={newSession} disabled={busy}>
-          新建会话
-        </button>
+        <button onClick={newSession}>新建会话</button>
       </header>
       <section className="transcript" ref={transcript} onScroll={(e) => onScroll(e.currentTarget)}>
         {older && (
-          <button onClick={loadEarlier} disabled={busy}>
+          <button onClick={loadEarlier} disabled={runningHere}>
             加载更早的消息
           </button>
         )}
@@ -479,9 +489,9 @@ export function App() {
           添加附件
           <input type="file" multiple hidden accept={ACCEPT} onChange={pick} />
         </label>
-        <input value={input} onChange={(e) => setInput(e.target.value)} disabled={busy} placeholder="输入消息" />
-        {busy ? (
-          <button type="button" onClick={() => abort.current?.abort()}>
+        <input value={input} onChange={(e) => setInput(e.target.value)} disabled={runningHere} placeholder="输入消息" />
+        {runningHere ? (
+          <button type="button" onClick={interruptRun}>
             停止生成
           </button>
         ) : (

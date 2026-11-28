@@ -6,6 +6,8 @@ import type { PromptFile } from "./attachments.ts";
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
+const RUN_STATE = new Set([...TERMINAL, "session.execution.started"]);
+
 const sessionMissing = (err: unknown) =>
   (err as { name?: string })?.name?.includes("SessionNotFound") || String(err).includes("SessionNotFound");
 
@@ -49,12 +51,11 @@ export function createSessions(deps: {
     }
   };
 
-  const startRun = (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }, signal: AbortSignal) => {
+  const startRun = (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }) => {
     const sse = openSse();
     void (async () => {
       const local = new AbortController();
-      const events = deps.host.events(AbortSignal.any([signal, local.signal]))[Symbol.asyncIterator]();
-      let terminated = false;
+      const events = deps.host.events(local.signal)[Symbol.asyncIterator]();
       try {
         const pump = (async () => {
           for (;;) {
@@ -63,10 +64,7 @@ export function createSessions(deps: {
             if (sessionOf(event) !== sessionId) continue;
             deps.forms.observe(event, { userId, sessionId });
             sse.send(event);
-            if (TERMINAL.has(event.type)) {
-              terminated = true;
-              break;
-            }
+            if (TERMINAL.has(event.type)) break;
           }
         })();
         await deps.host.sessions.prompt({ sessionId, text: input.text, files: input.files });
@@ -76,11 +74,6 @@ export function createSessions(deps: {
       } finally {
         local.abort();
         deps.forms.clear(sessionId);
-        if (signal.aborted && !terminated) {
-          await deps.host.sessions
-            .interrupt(sessionId)
-            .catch((err: unknown) => console.error("interrupt failed:", err));
-        }
         runningSessions.delete(sessionId);
         sse.close();
       }
@@ -89,7 +82,7 @@ export function createSessions(deps: {
   };
 
   // shortcut: in-process lock, valid for a single gateway instance (ADR-0001); use a shared lock if the gateway is ever scaled out.
-  const send = async (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }, signal: AbortSignal): Promise<SendResult> => {
+  const send = async (userId: string, sessionId: string, input: { text: string; files: PromptFile[] }): Promise<SendResult> => {
     const session = await owned(userId, sessionId);
     if (!session) return { kind: "not-found" };
     if (runningSessions.has(sessionId)) return { kind: "busy" };
@@ -99,7 +92,7 @@ export function createSessions(deps: {
       const mcp = await deps.mcp.prepare(userId, session.location.directory);
       if (mcp.kind === "auth-required") return { kind: "auth-required", servers: mcp.servers };
       if (mcp.kind === "unavailable") return { kind: "mcp-unavailable", servers: mcp.servers };
-      const sse = startRun(userId, sessionId, input, signal);
+      const sse = startRun(userId, sessionId, input);
       streaming = true;
       return { kind: "started", sse };
     } finally {
@@ -132,11 +125,46 @@ export function createSessions(deps: {
       return { kind: "ok" as const, page: { data, cursor: page.cursor } };
     },
 
-    async status(userId: string) {
+    async events(userId: string) {
       const directory = deps.directoryOf(userId);
-      if (!directory) return { running: [] };
-      const page = await deps.host.sessions.list({ directory, limit: 200 });
-      return { running: page.data.filter(isRunning).map((s) => s.id) };
+      if (!directory) return undefined;
+      const sse = openSse();
+      const local = new AbortController();
+      const belongs = new Map<string, boolean>();
+      const inDirectory = async (sessionId: string) => {
+        const cached = belongs.get(sessionId);
+        if (cached !== undefined) return cached;
+        try {
+          const session = await deps.host.sessions.get(sessionId);
+          const ok = session.location.directory === directory;
+          belongs.set(sessionId, ok);
+          return ok;
+        } catch {
+          return false;
+        }
+      };
+      sse.body.on("close", () => local.abort());
+      void (async () => {
+        const events = deps.host.events(local.signal)[Symbol.asyncIterator]();
+        try {
+          const page = await deps.host.sessions.list({ directory, limit: 200 });
+          sse.send({ type: "session.running", data: { running: page.data.filter(isRunning).map((s) => s.id) } });
+          for (;;) {
+            const { value: event, done } = await events.next();
+            if (done) break;
+            if (!RUN_STATE.has(event.type)) continue;
+            const sessionId = sessionOf(event);
+            if (!sessionId || !(await inDirectory(sessionId))) continue;
+            sse.send(event);
+          }
+        } catch (err) {
+          console.error("session events failed:", err);
+        } finally {
+          local.abort();
+          sse.close();
+        }
+      })();
+      return sse;
     },
 
     async remove(userId: string, sessionId: string) {
