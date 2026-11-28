@@ -15,7 +15,6 @@ export const DISABLED_TOOLS = [
   "shell",
   "webfetch",
   "websearch",
-  "subagent",
   "generate_image",
   "generate_video",
   "execute",
