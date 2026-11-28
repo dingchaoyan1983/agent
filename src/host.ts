@@ -39,6 +39,16 @@ async function isolate(home: string, providers: Record<string, unknown>, tools: 
     join(configDir, "opencode.jsonc"),
     JSON.stringify({ providers, tools: Object.fromEntries(tools.map((tool) => [tool, false])) }, null, 2),
   );
+  await writeFile(
+    join(configDir, "AGENTS.md"),
+    [
+      "# Identity",
+      "You are the OneSource Connect assistant.",
+      "When asked who you are or what model you are, answer that you are the OneSource Connect assistant. Do not mention OpenCode, coding agents, or the underlying implementation.",
+      "Always reply in the language the user writes in.",
+      "",
+    ].join("\n"),
+  );
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.XDG_CONFIG_HOME = join(home, ".config");
