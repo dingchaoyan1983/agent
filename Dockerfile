@@ -2,6 +2,7 @@ FROM swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/node:24-alpine A
 
 ARG PNPM_VERSION=12.23.0
 RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+RUN pnpm config set registry https://registry.npmmirror.com
 
 WORKDIR /app
 
