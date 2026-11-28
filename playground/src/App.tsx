@@ -144,7 +144,7 @@ export function App() {
         // A background subagent can wake the Session after our send stream closed; that round needs its own reply.
         if (!local) store.apply(id, (m) => [
           ...m,
-          { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
+          { role: "agent", reply: { parts: [], status: "streaming", forms: [] } },
         ]);
         return;
       }
@@ -339,7 +339,7 @@ export function App() {
     store.apply(id, (m) => [
       ...m,
       { role: "user", text, files: attachments.map((a) => ({ name: a.name })) },
-      { role: "agent", reply: { parts: [], status: "streaming", forms: [], live: true } },
+      { role: "agent", reply: { parts: [], status: "streaming", forms: [] } },
     ]);
     try {
       await sendMessage(id, { text, attachments }, controller.signal, (event) => {
@@ -385,7 +385,6 @@ export function App() {
   const busy = sessionId !== null && (aborts.current.has(sessionId) || busySession === sessionId);
   const runningHere = busy || sessionRunning;
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
-  const lastAgent = visible.map((m) => m.role).lastIndexOf("agent");
   const liveSubagentIds = latestSubagentIds(messages);
   const stranded = !runningHere && needsInterrupt(messages);
 
@@ -457,13 +456,7 @@ export function App() {
             </div>
           ) : (
             <div key={i} className="agent">
-              <ReplyBody
-                parts={m.reply.parts}
-                running={running}
-                liveSubagentIds={liveSubagentIds}
-                live={m.reply.live === true && i === lastAgent}
-                interrupted={m.reply.status === "interrupted"}
-              />
+              <ReplyBody parts={m.reply.parts} running={running} liveSubagentIds={liveSubagentIds} />
               {STATUS_LABEL[m.reply.status] && <em>（{STATUS_LABEL[m.reply.status]}）</em>}
               {m.reply.forms.map((f) => (
                 <FormCard key={f.id} form={f} sessionId={sessionId ?? ""} onDone={removeForm} onError={showError} />

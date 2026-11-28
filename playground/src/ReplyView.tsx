@@ -1,8 +1,4 @@
-import { useEffect, useState } from "react";
 import { toBlocks, isSubagentPart, type Part, type ToolPart } from "./reply.ts";
-import { revealStep } from "./typing.ts";
-
-const TICK_MS = 20;
 
 const EDIT_TOOLS = new Set(["edit", "write"]);
 const TOOL_STATUS: Record<ToolPart["status"], string> = { running: "进行中", done: "完成", failed: "失败" };
@@ -94,59 +90,21 @@ function WorkGroup({ parts, running, liveSubagentIds }: { parts: Part[]; running
   );
 }
 
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(
-    () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false,
-  );
-  useEffect(() => {
-    const query = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!query) return;
-    const update = () => setReduced(query.matches);
-    query.addEventListener("change", update);
-    return () => query.removeEventListener("change", update);
-  }, []);
-  return reduced;
-}
-
-function TypedText({ text, animate }: { text: string; animate: boolean }) {
-  const [shown, setShown] = useState(animate ? 0 : text.length);
-  const reduced = useReducedMotion();
-  const active = animate && !reduced && shown < text.length;
-
-  useEffect(() => {
-    if (!active) {
-      if (shown < text.length) setShown(text.length);
-      return;
-    }
-    const timer = window.setTimeout(() => setShown((n) => revealStep(n, text.length)), TICK_MS);
-    return () => window.clearTimeout(timer);
-  }, [active, shown, text.length]);
-
-  return <>{text.slice(0, shown)}</>;
-}
-
 export function ReplyBody({
   parts,
   running,
   liveSubagentIds,
-  live = false,
-  interrupted = false,
 }: {
   parts: Part[];
   running: Set<string>;
   liveSubagentIds: Set<string>;
-  live?: boolean;
-  interrupted?: boolean;
 }) {
   const blocks = toBlocks(parts);
-  const lastText = blocks.at(-1)?.kind === "text" ? blocks.length - 1 : -1;
   return (
     <>
       {blocks.map((block, i) =>
         block.kind === "text" ? (
-          <span key={i}>
-            <TypedText text={block.text} animate={live && !interrupted && i === lastText} />
-          </span>
+          <span key={i}>{block.text}</span>
         ) : (
           <WorkGroup key={i} parts={block.parts} running={running} liveSubagentIds={liveSubagentIds} />
         ),

@@ -88,12 +88,6 @@ describe("applyEvent", () => {
     ]);
   });
 
-  it("keeps the live flag through deltas and the terminal event", () => {
-    const live: Reply = { ...streaming, live: true };
-    expect(applyEvent(live, { type: "session.text.delta", data: { delta: "a" } }).live).toBe(true);
-    expect(applyEvent(live, { type: "session.execution.succeeded" }).live).toBe(true);
-  });
-
   it("ignores unrelated events", () => {
     expect(applyEvent(streaming, { type: "session.unrelated" })).toBe(streaming);
   });
