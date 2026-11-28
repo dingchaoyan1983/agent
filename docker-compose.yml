@@ -1,0 +1,12 @@
+services:
+  gateway:
+    build: .
+    env_file: .env
+    ports:
+      - "4400:4400"
+    volumes:
+      - bv-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  bv-data:
