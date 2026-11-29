@@ -3,9 +3,12 @@ import Router from "@koa/router";
 import bodyParser from "koa-bodyparser";
 import { z } from "zod";
 import { requireUser, type Verify } from "./auth.ts";
-import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFiles, type AttachmentLimits, type PromptFile } from "./attachments.ts";
+import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFiles, type AttachmentLimits } from "./attachments.ts";
 import type { Forms, FormResult } from "./forms.ts";
-import type { SendResult } from "./sessions.ts";
+import type { MessageType } from "./host.ts";
+import type { createOAuth } from "./oauth.ts";
+import type { createSessions } from "./sessions.ts";
+import type { createWorkspaces } from "./workspace.ts";
 
 const MessageBody = z
   .object({ text: z.string().default(""), attachments: z.array(AttachmentBody).optional() })
@@ -31,45 +34,17 @@ const respondForm = (ctx: Context, result: FormResult) => {
   ctx.body = { error: failure.error };
 };
 
-export function createApp(deps: {
+/** What the HTTP layer needs from the rest of the app; the seam every test stubs. */
+export type AppDeps = {
   verify: Verify;
-  workspaces: { provision(userId: string): Promise<{ directory: string }> };
-  oauth: {
-    start(userId: string, server: string): string;
-    complete(state: string, code: string): Promise<unknown>;
-    accessToken(userId: string, server: string): Promise<string | null>;
-  };
-  sessions: {
-    create(userId: string): Promise<string>;
-    send(
-      userId: string,
-      sessionId: string,
-      input: { text: string; files: PromptFile[] },
-    ): Promise<SendResult>;
-    history(
-      userId: string,
-      sessionId: string,
-      query: { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: string },
-    ): Promise<{ kind: "not-found" } | { kind: "ok"; page: unknown }>;
-    attachment(
-      userId: string,
-      sessionId: string,
-      messageId: string,
-      index: number,
-    ): Promise<{ kind: "not-found" } | { kind: "ok"; name: string; bytes: Uint8Array }>;
-    interrupt(userId: string, sessionId: string): Promise<{ kind: "not-found" } | { kind: "interrupted" }>;
-    list(
-      userId: string,
-      query: { limit?: number; cursor?: string; search?: string; archived?: boolean },
-    ): Promise<{ kind: "ok"; page: unknown }>;
-    events(
-      userId: string,
-    ): Promise<{ headers: Record<string, string>; body: NodeJS.ReadableStream & { destroy(): void } } | undefined>;
-    remove(userId: string, sessionId: string): Promise<{ kind: "done" } | { kind: "busy" }>;
-  };
+  workspaces: Pick<ReturnType<typeof createWorkspaces>, "provision">;
+  oauth: Pick<ReturnType<typeof createOAuth>, "start" | "complete">;
+  sessions: ReturnType<typeof createSessions>;
   forms: Pick<Forms, "reply" | "cancel">;
   limits: AttachmentLimits;
-}) {
+};
+
+export function createApp(deps: AppDeps) {
   const app = new Koa();
   const router = new Router();
   const auth = requireUser(deps.verify);
@@ -202,7 +177,8 @@ export function createApp(deps: {
   router.get("/sessions/:id/messages", auth, async (ctx) => {
     const limit = Number(ctx.query.limit);
     const order = ctx.query.order === "asc" || ctx.query.order === "desc" ? ctx.query.order : undefined;
-    const type = typeof ctx.query.type === "string" ? ctx.query.type : undefined;
+    // shortcut: the SDK filters unknown types to an empty page; validate against MessageType if a bad filter ever needs a 400.
+    const type = typeof ctx.query.type === "string" ? (ctx.query.type as MessageType) : undefined;
     const result = await deps.sessions.history(ctx.state.userId, ctx.params.id, {
       limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : undefined,
       order,

@@ -65,18 +65,9 @@ async function isolate(home: string, providers: Record<string, unknown>, tools: 
 export type HostEvent = { type: string; data?: any };
 export type McpOutcome = "connected" | "needs-auth" | "unavailable";
 export type MessagePage = { data: unknown[]; cursor: { previous?: string; next?: string } };
-export type MessageType =
-  | "agent-switched"
-  | "assistant"
-  | "compaction"
-  | "idle"
-  | "location-switched"
-  | "model-switched"
-  | "shell"
-  | "skill"
-  | "synthetic"
-  | "system"
-  | "user";
+type MessageListInput = Parameters<Sdk["message"]["list"]>[0];
+/** The message kinds the SDK accepts as a history filter. */
+export type MessageType = NonNullable<MessageListInput["type"]>;
 export type MessageQuery = { limit?: number; order?: "asc" | "desc"; cursor?: string; type?: MessageType };
 export type SessionSummary = {
   id: string;
@@ -122,6 +113,8 @@ type SdkFormApi = {
   cancel(input: { sessionID: string; formID: string; message?: string }): Promise<unknown>;
 };
 
+// The SDK types describe decoded schema values (branded ids, DateTimeUtc), while this adapter hands out the JSON the
+// routes serve, so the SDK results are cast at that boundary.
 export function adaptSdk(sdk: Sdk): Host {
   const form = () => (sdk as unknown as { session: { form: SdkFormApi } }).session.form;
   return {
