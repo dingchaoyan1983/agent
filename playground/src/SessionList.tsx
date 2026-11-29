@@ -1,11 +1,9 @@
 import type { SessionSummary } from "./core/api.ts";
+import { chat } from "./useChat.ts";
 
 export function SessionList({
   sessions,
   current,
-  busy,
-  running,
-  live,
   cursor,
   onOpen,
   onDelete,
@@ -13,9 +11,6 @@ export function SessionList({
 }: {
   sessions: SessionSummary[];
   current: string | null;
-  busy: boolean;
-  running: Set<string>;
-  live: boolean;
   cursor: string | null;
   onOpen: (id: string) => void;
   onDelete: (session: SessionSummary) => void;
@@ -33,7 +28,7 @@ export function SessionList({
               aria-current={s.id === current ? "page" : undefined}
             >
               <span className="session-title">
-                {(running.has(s.id) || (!live && s.running)) && <span className="spinner" aria-label="运行中" />}
+                {chat.isSessionRunning(s) && <span className="spinner" aria-label="运行中" />}
                 {s.title || "未命名"}
               </span>
               <small>{new Date(s.updatedAt).toLocaleString()}</small>
@@ -45,7 +40,7 @@ export function SessionList({
         ))}
       </ul>
       {cursor && (
-        <button onClick={onMore} disabled={busy}>
+        <button onClick={onMore} disabled={chat.isSessionSending(current)}>
           加载更多会话
         </button>
       )}

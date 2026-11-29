@@ -302,6 +302,15 @@ export function createChatClient(deps: { platform: Platform }) {
     timer = undefined;
   }
 
+  const isSessionRunning = (session: SessionSummary) =>
+    state.running.has(session.id) || (!state.live && session.running === true);
+
+  const isSessionSending = (id: string | null) => (id ? state.sending.has(id) : false);
+
+  const isSessionBusy = (id: string | null) => isSessionSending(id) || (id ? state.running.has(id) : false);
+
+  const isCurrentSession = (id: string | null) => state.sessionId === id;
+
   return {
     getSnapshot: () => state,
     getMessages,
@@ -323,6 +332,10 @@ export function createChatClient(deps: { platform: Platform }) {
     interrupt: interruptRun,
     replyForm: answerForm,
     cancelForm: cancelPendingForm,
+    isSessionRunning,
+    isSessionSending,
+    isSessionBusy,
+    isCurrentSession,
     dispose,
   };
 }

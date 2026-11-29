@@ -16,7 +16,7 @@ const NEAR_BOTTOM_PX = 40;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function App() {
-  const { sessions, sessionsCursor, sessionId, running, sending, live } = useChat();
+  const { sessions, sessionsCursor, sessionId, running } = useChat();
   const messages = useMessages(sessionId);
   const older = chat.getOlder(sessionId);
 
@@ -77,14 +77,12 @@ export function App() {
     }
   };
 
-  const current = sessionId ?? "";
-  const busy = sending.has(current);
-  const runningHere = busy || running.has(current);
+  const runningHere = chat.isSessionBusy(sessionId);
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = input.trim();
-    if ((!text && pending.length === 0) || !sessionId || sending.has(sessionId)) return;
+    if ((!text && pending.length === 0) || !sessionId || chat.isSessionSending(sessionId)) return;
     const attachments = pending;
     setInput("");
     setPending([]);
@@ -98,7 +96,7 @@ export function App() {
         setPending(attachments);
       }
     } catch (err) {
-      if (chat.getSnapshot().sessionId !== sessionId) return;
+      if (!chat.isCurrentSession(sessionId)) return;
       showError(err);
       if (err instanceof HttpError) {
         setInput(text);
@@ -208,9 +206,6 @@ export function App() {
       <SessionList
         sessions={sessions}
         current={sessionId}
-        busy={busy}
-        running={running}
-        live={live}
         cursor={sessionsCursor}
         onOpen={openSession}
         onDelete={removeSession}

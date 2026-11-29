@@ -193,6 +193,20 @@ describe("createChatClient messages", () => {
     chat.dispose();
   });
 
+  it("trusts the live set once the running snapshot arrives", async () => {
+    const { chat, platform } = await ready();
+    const stale = { id: "ses_1", title: "", createdAt: 0, updatedAt: 0, running: true };
+    expect(chat.isSessionRunning(stale)).toBe(true);
+
+    platform.emit({ type: "session.running", data: { running: [] } });
+    expect(chat.isSessionRunning(stale)).toBe(false);
+
+    platform.emit({ type: "session.execution.started", data: { sessionID: "ses_1" } });
+    expect(chat.isSessionRunning(stale)).toBe(true);
+    expect(chat.isSessionBusy("ses_1")).toBe(true);
+    chat.dispose();
+  });
+
   it("drops a pending Form after it is answered", async () => {
     const platform = fakePlatform("ses_1");
     serve({
