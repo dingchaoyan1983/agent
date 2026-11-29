@@ -22,10 +22,6 @@ async function formError(res: Response): Promise<HttpError> {
   return new HttpError(res.status, body.error ?? `请求失败（${res.status}）`);
 }
 
-export function setAdminToken(token: string) {
-  document.cookie = `admin-token=${token}; path=/`;
-}
-
 export async function provisionWorkspace(): Promise<void> {
   const res = await fetch("/workspace", { method: "POST" });
   if (!res.ok) throw await httpError(res);
@@ -40,9 +36,11 @@ export async function createSession(): Promise<string> {
 export const attachmentUrl = (sessionId: string, messageId: string, index: number, preview = false) =>
   `/sessions/${sessionId}/messages/${messageId}/files/${index}${preview ? "/preview" : ""}`;
 
+export type OutgoingAttachment = { name: string; data: string };
+
 export async function sendMessage(
   sessionId: string,
-  input: { text: string; attachments: { name: string; data: string }[] },
+  input: { text: string; attachments: OutgoingAttachment[] },
   signal: AbortSignal,
   onEvent: (event: StreamEvent) => void,
 ): Promise<void> {

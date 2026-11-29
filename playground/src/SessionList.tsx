@@ -1,4 +1,4 @@
-import type { SessionSummary } from "./api.ts";
+import type { SessionSummary } from "./core/api.ts";
 
 export function SessionList({
   sessions,

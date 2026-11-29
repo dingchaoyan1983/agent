@@ -62,3 +62,11 @@ _避免_：登录
 **接入**：
 用某用户的 Credential 把一个 MCP Server 连到其 Workspace，使 Agent 能用它的工具。每次 Run 开始前进行一次。
 _避免_：连接、注册
+
+**Chat Client**：
+Playground 中持有 Session、消息、Run 与 Form 状态的框架无关状态机，只通过 Platform 使用浏览器专属能力（事件流与持久存储）。
+_避免_：store、hooks、view model
+
+**Platform**：
+Chat Client 依赖的宿主能力，目前是事件流与键值存储。
+_避免_：环境、adapter（adapter 指 UI 框架的绑定层）

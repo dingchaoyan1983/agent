@@ -1,17 +1,16 @@
 import { useState } from "react";
-import { cancelForm, replyForm } from "./api.ts";
-import { buildAnswer, SUPPORTED_TYPES, type Draft, type FormField } from "./form.ts";
-import type { PendingForm } from "./reply.ts";
+import { buildAnswer, SUPPORTED_TYPES, type Draft, type FormField } from "./core/form.ts";
+import type { PendingForm } from "./core/reply.ts";
 
 export function FormCard({
   form,
-  sessionId,
-  onDone,
+  onSubmit,
+  onCancel,
   onError,
 }: {
   form: PendingForm;
-  sessionId: string;
-  onDone: (formId: string) => void;
+  onSubmit: (formId: string, answer: Record<string, unknown>) => Promise<void>;
+  onCancel: (formId: string) => Promise<void>;
   onError: (err: unknown) => void;
 }) {
   const [draft, setDraft] = useState<Draft>({});
@@ -30,8 +29,7 @@ export function FormCard({
     setPending(true);
     setProblem(null);
     try {
-      await replyForm(sessionId, form.id, built.answer);
-      onDone(form.id);
+      await onSubmit(form.id, built.answer);
     } catch (err) {
       onError(err);
       setPending(false);
@@ -42,8 +40,7 @@ export function FormCard({
     setPending(true);
     setProblem(null);
     try {
-      await cancelForm(sessionId, form.id);
-      onDone(form.id);
+      await onCancel(form.id);
     } catch (err) {
       onError(err);
       setPending(false);

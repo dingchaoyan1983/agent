@@ -1,4 +1,4 @@
-import { toBlocks, isSubagentPart, type Part, type ToolPart } from "./reply.ts";
+import { toBlocks, isSubagentPart, type Part, type ToolPart } from "./core/reply.ts";
 
 const EDIT_TOOLS = new Set(["edit", "write"]);
 const TOOL_STATUS: Record<ToolPart["status"], string> = { running: "进行中", done: "完成", failed: "失败" };
