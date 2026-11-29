@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, deleteSession, history, HttpError, interrupt, listMcp, listSessions, readEvents, replyForm, sendMessage, startOAuth } from "./api.ts";
+import { cancelForm, deleteSession, history, HttpError, interrupt, listMcp, listSessions, readEvents, replyForm, sendMessage, authorizeMcp } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -175,15 +175,15 @@ describe("deleteSession", () => {
   });
 });
 
-describe("startOAuth", () => {
-  it("returns the authorization URL from the gateway", async () => {
-    let requested = "";
-    vi.stubGlobal("fetch", async (url: string) => {
-      requested = url;
-      return Response.json({ authorizationUrl: "https://auth.example/authorize?x=1" });
+describe("authorizeMcp", () => {
+  it("posts to the MCP authorize endpoint", async () => {
+    let url = "";
+    vi.stubGlobal("fetch", async (input: string) => {
+      url = input;
+      return Response.json({ attemptID: "att_1", url: "http://auth/1", instructions: "", mode: "auto" });
     });
-    await expect(startOAuth("figma")).resolves.toBe("https://auth.example/authorize?x=1");
-    expect(requested).toBe("/oauth/figma/start");
+    await expect(authorizeMcp("example")).resolves.toMatchObject({ attemptID: "att_1" });
+    expect(url).toBe("/mcp/example/authorize");
   });
 });
 

@@ -85,6 +85,23 @@ export type SessionQuery = {
   parentID?: string | null;
 };
 
+export type McpConfig = Parameters<Sdk["mcp"]["add"]>[0]["config"];
+
+export type IntegrationSummary = {
+  id: string;
+  name: string;
+  metadata?: Record<string, unknown>;
+  methods: { id: string; type: string; label: string }[];
+  connections: { type: string; status?: { status: string; message?: string } }[];
+};
+
+export type OAuthAttempt = {
+  attemptID: string;
+  url: string;
+  instructions: string;
+  mode: "auto" | "code";
+};
+
 export type Host = {
   events(signal: AbortSignal): AsyncIterable<HostEvent>;
   sessions: {
@@ -106,8 +123,25 @@ export type Host = {
     get(input: { sessionId: string; messageId: string }): Promise<unknown>;
   };
   mcp: {
-    connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome>;
+    add(input: { directory: string; server: string; config: McpConfig }): Promise<void>;
+    connect(input: { directory: string; server: string }): Promise<McpOutcome>;
     list(directory: string): Promise<{ name: string; status: string }[]>;
+  };
+  integration: {
+    list(directory: string): Promise<IntegrationSummary[]>;
+    oauthConnect(input: { directory: string; integrationID: string; methodID: string }): Promise<OAuthAttempt>;
+    oauthStatus(input: {
+      directory: string;
+      integrationID: string;
+      attemptID: string;
+    }): Promise<{ status: string; message?: string }>;
+    oauthComplete(input: {
+      directory: string;
+      integrationID: string;
+      attemptID: string;
+      code?: string;
+    }): Promise<void>;
+    oauthCancel(input: { directory: string; integrationID: string; attemptID: string }): Promise<void>;
   };
   close(): Promise<void>;
 };
@@ -182,14 +216,12 @@ export function adaptSdk(sdk: Sdk): Host {
     },
 
     mcp: {
-      async connect({ directory, server, url, token }) {
+      async add({ directory, server, config }) {
+        await sdk.mcp.add({ server, location: { directory }, config });
+      },
+      async connect({ directory, server }) {
         const location = { directory };
         try {
-          await sdk.mcp.add({
-            server,
-            location,
-            config: { type: "remote", url, headers: { Authorization: `Bearer ${token}` } },
-          });
           await sdk.mcp.connect({ server, location });
           const { data } = await sdk.mcp.list({ location });
           const status = data.find((entry) => entry.name === server)?.status;
@@ -204,6 +236,64 @@ export function adaptSdk(sdk: Sdk): Host {
       async list(directory) {
         const { data } = await sdk.mcp.list({ location: { directory } });
         return data.map((entry) => ({ name: entry.name, status: entry.status.status }));
+      },
+    },
+
+    integration: {
+      async list(directory) {
+        const { data } = await sdk.integration.list({ location: { directory } });
+        return data.map((entry) => ({
+          id: entry.id,
+          name: entry.name,
+          metadata: entry.metadata,
+          methods: entry.methods.flatMap((method) =>
+            "id" in method
+              ? [
+                  {
+                    id: method.id,
+                    type: method.type,
+                    label: "label" in method && typeof method.label === "string" ? method.label : method.id,
+                  },
+                ]
+              : [],
+          ),
+          connections: entry.connections.map((connection) => ({
+            type: connection.type,
+            ...(connection.status ? { status: connection.status } : {}),
+          })),
+        }));
+      },
+      async oauthConnect({ directory, integrationID, methodID }) {
+        const { data } = await sdk.integration.oauth.connect({
+          integrationID,
+          methodID,
+          location: { directory },
+        });
+        return {
+          attemptID: data.attemptID,
+          url: data.url,
+          instructions: data.instructions,
+          mode: data.mode,
+        };
+      },
+      async oauthStatus({ directory, integrationID, attemptID }) {
+        const { data } = await sdk.integration.oauth.status({
+          integrationID,
+          attemptID,
+          location: { directory },
+        });
+        return { status: data.status, ...(data.status === "failed" ? { message: data.message } : {}) };
+      },
+      async oauthComplete({ directory, integrationID, attemptID, code }) {
+        await sdk.integration.oauth.complete({
+          integrationID,
+          attemptID,
+          ...(code === undefined ? {} : { code }),
+          location: { directory },
+        });
+      },
+      async oauthCancel({ directory, integrationID, attemptID }) {
+        await sdk.integration.oauth.cancel({ integrationID, attemptID, location: { directory } });
       },
     },
 

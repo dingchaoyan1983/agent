@@ -20,20 +20,19 @@ afterEach(async () => {
 });
 
 describe("workspace provisioning", () => {
-  it("writes only public MCP servers, copies skills, and keeps tools out of the workspace", async () => {
+  it("writes every MCP server into the workspace config", async () => {
     const store = openStore(":memory:");
-    store.addMcpServer({ name: "public", url: "http://p", oauth: null });
+    store.addMcpServer({ name: "public", config: { type: "remote", url: "http://p", oauth: false } });
     store.addMcpServer({
       name: "secure",
-      url: "http://s",
-      oauth: { authorizationUrl: "http://a", tokenUrl: "http://t", clientId: "c" },
+      config: { type: "remote", url: "http://s" },
     });
     const ws = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
 
     const { directory } = await ws.provision("alice");
 
     const config = JSON.parse(await readFile(join(directory, "opencode.jsonc"), "utf8"));
-    expect(Object.keys(config.mcp.servers)).toEqual(["public"]);
+    expect(Object.keys(config.mcp.servers)).toEqual(["public", "secure"]);
     expect(config.tools).toBeUndefined();
     expect(await readdir(join(directory, ".agents", "skills"))).toEqual(["demo"]);
     expect(ws.directoryFor("alice")).toBe(directory);

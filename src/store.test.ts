@@ -6,26 +6,27 @@ import { DatabaseSync } from "node:sqlite";
 import { openStore } from "./store.ts";
 
 describe("store", () => {
-  it("round-trips MCP servers with and without OAuth config", () => {
+  it("round-trips the remote config", () => {
     const store = openStore(":memory:");
-    store.addMcpServer({ name: "plain", url: "http://a", oauth: null });
     store.addMcpServer({
-      name: "secure",
-      url: "http://b",
-      oauth: { authorizationUrl: "http://auth", tokenUrl: "http://token", clientId: "cid" },
+      name: "a",
+      config: { type: "remote", url: "http://a", headers: { X: "1" } },
     });
     expect(store.listMcpServers()).toEqual([
-      { name: "plain", url: "http://a", oauth: null },
-      { name: "secure", url: "http://b", oauth: { authorizationUrl: "http://auth", tokenUrl: "http://token", clientId: "cid" } },
+      { name: "a", config: { type: "remote", url: "http://a", headers: { X: "1" } } },
     ]);
     store.close();
   });
 
-  it("consumes an OAuth state exactly once", () => {
-    const store = openStore(":memory:");
-    store.saveState({ state: "s1", userId: "alice", server: "secure", verifier: "v" });
-    expect(store.takeState("s1")).toEqual({ userId: "alice", server: "secure", verifier: "v" });
-    expect(store.takeState("s1")).toBeUndefined();
+  it("backfills config_json from the legacy url column", () => {
+    const path = join(tmpdir(), `bv-store-${randomUUID()}.db`);
+    const legacy = new DatabaseSync(path);
+    legacy.exec("CREATE TABLE mcp_servers (name TEXT PRIMARY KEY, url TEXT NOT NULL, oauth_json TEXT)");
+    legacy.prepare("INSERT INTO mcp_servers (name, url, oauth_json) VALUES (?, ?, ?)").run("old", "http://old", null);
+    legacy.close();
+
+    const store = openStore(path);
+    expect(store.listMcpServers()).toEqual([{ name: "old", config: { type: "remote", url: "http://old" } }]);
     store.close();
   });
 
@@ -38,8 +39,8 @@ describe("store", () => {
     legacy.close();
 
     const store = openStore(path);
-    store.addMcpServer({ name: "plain", url: "http://a", oauth: null });
-    expect(store.listMcpServers().map((s) => s.name)).toEqual(["plain"]);
+    store.addMcpServer({ name: "plain", config: { type: "remote", url: "http://a" } });
+    expect(store.listMcpServers().map((server) => server.name)).toEqual(["plain"]);
     store.close();
 
     const raw = new DatabaseSync(path);

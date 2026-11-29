@@ -52,11 +52,11 @@ _避免_：连接器、插件
 _避免_：刷新、热更新、provision（那是首次创建 Workspace）
 
 **Credential**：
-网关为某个用户与某个 MCP Server 持有的 OAuth 授权结果。
-_避免_：token（语义太宽）、secret
+MCP Server 完成 OAuth 后由 SDK 的 Integration 保存的授权结果。网关只读取其状态，不再持有密文。
+_避免_：token、secret
 
 **授权**：
-用户在浏览器中同意一次 OAuth 授权的过程。之后的续期由网关自动完成。
+用户在浏览器中同意一次 MCP Server 的 OAuth 请求。由 SDK 的 Integration attempt 管理，网关只负责发起和轮询。
 _避免_：登录
 
 **接入**：

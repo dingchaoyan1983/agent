@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { FormCard } from "./FormCard.tsx";
-import { HttpError, attachmentUrl, listMcp, startOAuth, type McpStatus, type SessionSummary } from "./core/api.ts";
+import { HttpError, attachmentUrl, authorizeMcp, completeMcpAuth, listMcp, mcpAuthStatus, type McpStatus, type SessionSummary } from "./core/api.ts";
 import { type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
@@ -33,7 +33,9 @@ export function App() {
   const [pending, setPending] = useState<OutgoingAttachment[]>([]);
   const [preview, setPreview] = useState<{ name: string; url: string; downloadUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [authorizing, setAuthorizing] = useState<string[]>([]);
+  const [authAttempts, setAuthAttempts] = useState<Record<string, { attemptID: string; mode: "auto" | "code" }>>({});
+  const [authCode, setAuthCode] = useState<Record<string, string>>({});
+  const authTimers = useRef(new Map<string, number>());
   const [mcps, setMcps] = useState<McpStatus[]>([]);
   const [following, setFollowing] = useState(true);
 
@@ -43,7 +45,6 @@ export function App() {
 
   const showError = (err: unknown) => {
     setError(errorText(err));
-    if (err instanceof HttpError && err.status === 428 && err.servers?.length) setAuthorizing(err.servers);
     if (err instanceof HttpError && err.status === 401) {
       chat.dispose();
       setReady(false);
@@ -58,9 +59,35 @@ export function App() {
     }
   };
 
-  const authorize = async (server: string) => {
+  const startAuth = async (name: string) => {
     try {
-      window.open(await startOAuth(server), "_blank");
+      const attempt = await authorizeMcp(name);
+      setAuthAttempts((prev) => ({ ...prev, [name]: { attemptID: attempt.attemptID, mode: attempt.mode } }));
+      window.open(attempt.url, "_blank");
+      const timer = window.setInterval(async () => {
+        const state = await mcpAuthStatus(name, attempt.attemptID).catch(() => undefined);
+        if (!state || state.status === "pending") return;
+        window.clearInterval(timer);
+        authTimers.current.delete(name);
+        setAuthAttempts((prev) => {
+          const next = { ...prev };
+          delete next[name];
+          return next;
+        });
+        void refreshMcp();
+      }, 1500);
+      authTimers.current.set(name, timer);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const submitAuthCode = async (name: string) => {
+    const attempt = authAttempts[name];
+    if (!attempt) return;
+    try {
+      await completeMcpAuth(name, attempt.attemptID, authCode[name]);
+      setAuthCode((prev) => ({ ...prev, [name]: "" }));
     } catch (err) {
       showError(err);
     }
@@ -83,14 +110,10 @@ export function App() {
   }, [ready]);
 
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; server?: string } | null;
-      if (data?.type !== "oauth-complete" || !data.server) return;
-      setAuthorizing((prev) => prev.filter((server) => server !== data.server));
-      void refreshMcp();
+    const timers = authTimers.current;
+    return () => {
+      for (const timer of timers.values()) window.clearInterval(timer);
     };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
   }, []);
 
   useEffect(() => {
@@ -129,7 +152,6 @@ export function App() {
     setInput("");
     setPending([]);
     setError(null);
-    setAuthorizing([]);
     setFollowing(true);
     followingRef.current = true;
     try {
@@ -268,9 +290,25 @@ export function App() {
               {m.name}
               <small>{MCP_STATUS[m.status] ?? m.status}</small>
               {m.oauth && !m.authorized && (
-                <button type="button" onClick={() => authorize(m.name)}>
-                  授权
-                </button>
+                authAttempts[m.name]?.mode === "code" ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void submitAuthCode(m.name);
+                    }}
+                  >
+                    <input
+                      value={authCode[m.name] ?? ""}
+                      onChange={(e) => setAuthCode((prev) => ({ ...prev, [m.name]: e.target.value }))}
+                      placeholder="粘贴回调 URL 或 code"
+                    />
+                    <button type="submit">完成</button>
+                  </form>
+                ) : (
+                  <button type="button" onClick={() => startAuth(m.name)}>
+                    授权
+                  </button>
+                )
               )}
             </span>
           ))}
@@ -340,16 +378,6 @@ export function App() {
         <button className="jump" onClick={jumpToLatest}>
           回到最新
         </button>
-      )}
-      {authorizing.length > 0 && (
-        <p className="notice">
-          需要授权：
-          {authorizing.map((server) => (
-            <button key={server} type="button" onClick={() => authorize(server)}>
-              {server}
-            </button>
-          ))}
-        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {pending.length > 0 && (

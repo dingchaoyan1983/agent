@@ -33,8 +33,6 @@ export const sessionOf = (event: HostEvent): string | undefined => event.data?.s
 export type SendResult =
   | { kind: "not-found" }
   | { kind: "busy" }
-  | { kind: "auth-required"; servers: string[] }
-  | { kind: "mcp-unavailable"; servers: string[] }
   | { kind: "started"; sse: Pick<ReturnType<typeof openSse>, "headers" | "body"> };
 
 export function createSessions(deps: {
@@ -96,9 +94,7 @@ export function createSessions(deps: {
     runningSessions.add(sessionId);
     let streaming = false;
     try {
-      const mcp = await deps.mcp.prepare(userId, session.location.directory);
-      if (mcp.kind === "auth-required") return { kind: "auth-required", servers: mcp.servers };
-      if (mcp.kind === "unavailable") return { kind: "mcp-unavailable", servers: mcp.servers };
+      await deps.mcp.prepare(userId, session.location.directory);
       const sse = startRun(userId, sessionId, input);
       streaming = true;
       return { kind: "started", sse };

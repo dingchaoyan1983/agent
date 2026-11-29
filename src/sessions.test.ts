@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { createSessions, sessionOf, type SendResult } from "./sessions.ts";
 import { createForms, type Forms } from "./forms.ts";
-import type { McpAccess, McpResult } from "./mcp.ts";
+import type { McpAccess } from "./mcp.ts";
 import { createFakeHost, type FakeHost } from "../test/helpers/fake-host.ts";
 
-const ready = { kind: "ready" } as const;
+const ready = {} as const;
 
 const makeSessions = (
   fake: FakeHost,
@@ -12,7 +12,7 @@ const makeSessions = (
 ) =>
   createSessions({
     host: fake.host,
-    mcp: over.mcp ?? { prepare: async () => ready },
+    mcp: over.mcp ?? { prepare: async () => {} },
     forms: over.forms ?? createForms({ host: fake.host }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
@@ -70,7 +70,7 @@ describe("create", () => {
     const fake = createFakeHost();
     const sessions = createSessions({
       host: fake.host,
-      mcp: { prepare: async () => ready },
+      mcp: { prepare: async () => {} },
       forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
@@ -161,14 +161,13 @@ describe("send", () => {
   const send = (sessions: ReturnType<typeof makeSessions>) =>
     sessions.send("alice", "ses_1", { text: "hi", files: [] });
 
-  const recordingMcp = (result: McpResult = ready) => {
+  const recordingMcp = () => {
     const calls: unknown[][] = [];
     return {
       calls,
       mcp: {
         prepare: async (...args: unknown[]) => {
           calls.push(args);
-          return result;
         },
       } as Pick<McpAccess, "prepare">,
     };
@@ -208,7 +207,6 @@ describe("send", () => {
     const slow = {
       prepare: async () => {
         await new Promise((r) => setTimeout(r, 20));
-        return ready;
       },
     };
     const sessions = makeSessions(fake, { mcp: slow });
@@ -219,28 +217,6 @@ describe("send", () => {
     await collect(sseOf(results.find((r) => r.kind === "started")!).body);
   });
 
-  it("returns auth-required with the servers and releases the Session", async () => {
-    let result: McpResult = { kind: "auth-required", servers: ["s"] };
-    const fake = createFakeHost();
-    const sessions = makeSessions(fake, { mcp: { prepare: async () => result } });
-    expect(await send(sessions)).toEqual({ kind: "auth-required", servers: ["s"] });
-    expect(fake.log.prompts).toEqual([]);
-    result = ready;
-    fake.emit(done);
-    await collect(sseOf(await send(sessions)).body);
-  });
-
-  it("returns mcp-unavailable with the servers, does not start the Run, and releases the Session", async () => {
-    let result: McpResult = { kind: "unavailable", servers: ["s"] };
-    const fake = createFakeHost();
-    const sessions = makeSessions(fake, { mcp: { prepare: async () => result } });
-    expect(await send(sessions)).toEqual({ kind: "mcp-unavailable", servers: ["s"] });
-    expect(fake.log.prompts).toEqual([]);
-    result = ready;
-    fake.emit(done);
-    await collect(sseOf(await send(sessions)).body);
-  });
-
   it("releases the Session when preparing MCP throws", async () => {
     let fail = true;
     const fake = createFakeHost();
@@ -248,7 +224,6 @@ describe("send", () => {
       mcp: {
         prepare: async () => {
           if (fail) throw new Error("token endpoint down");
-          return ready;
         },
       },
     });
@@ -384,7 +359,7 @@ describe("list", () => {
     const fake = createFakeHost();
     const sessions = createSessions({
       host: fake.host,
-      mcp: { prepare: async () => ready },
+      mcp: { prepare: async () => {} },
       forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
@@ -439,7 +414,7 @@ describe("events", () => {
     const fake = createFakeHost();
     const sessions = createSessions({
       host: fake.host,
-      mcp: { prepare: async () => ready },
+      mcp: { prepare: async () => {} },
       forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,

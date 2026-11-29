@@ -1,117 +1,89 @@
-import { describe, it, expect } from "vitest";
-import { createMcpAccess } from "./mcp.ts";
-import type { McpOutcome } from "./host.ts";
+import { describe, expect, it } from "vitest";
 import { createFakeHost } from "../test/helpers/fake-host.ts";
+import { createMcpAccess } from "./mcp.ts";
 
-const setup = (
-  o: { servers?: string[]; tokens?: Record<string, string | null>; mcp?: Record<string, McpOutcome> } = {},
-) => {
-  const names = o.servers ?? ["a"];
-  const tokenCalls: string[] = [];
-  const fake = createFakeHost({ mcp: o.mcp });
-  const store = {
-    listMcpServers: () => [
-      ...names.map((name) => ({
-        name,
-        url: `http://${name}.local/mcp`,
-        oauth: { authorizationUrl: "x", tokenUrl: "y", clientId: "c" },
-      })),
-      { name: "plain", url: "http://plain.local/mcp", oauth: null },
-    ],
-  };
-  const oauth = {
-    accessToken: async (_userId: string, name: string) => {
-      tokenCalls.push(name);
-      return o.tokens && name in o.tokens ? o.tokens[name] : `tok-${name}`;
-    },
-  };
-  return { fake, tokenCalls, mcp: createMcpAccess({ host: fake.host, store: store as any, oauth: oauth as any, directoryOf: () => "/ws/alice" }) };
-};
+const server = (name = "a", url = "http://a") => ({
+  name,
+  config: { type: "remote" as const, url },
+});
 
-const prepare = (s: ReturnType<typeof setup>) => s.mcp.prepare("alice", "/ws/alice");
-
-describe("createMcpAccess.prepare", () => {
-  it("connects every OAuth server with its URL and token and reports ready", async () => {
-    const s = setup({ servers: ["a", "b"] });
-    expect(await prepare(s)).toEqual({ kind: "ready" });
-    expect(s.fake.log.connects).toEqual([
-      { directory: "/ws/alice", server: "a", url: "http://a.local/mcp", token: "tok-a" },
-      { directory: "/ws/alice", server: "b", url: "http://b.local/mcp", token: "tok-b" },
-    ]);
-  });
-
-  it("fetches each token once and ignores servers without OAuth", async () => {
-    const s = setup({ servers: ["a", "b"] });
-    await prepare(s);
-    expect(s.tokenCalls).toEqual(["a", "b"]);
-  });
-
-  it("is ready without touching the host when no OAuth server is registered", async () => {
-    const s = setup({ servers: [] });
-    expect(await prepare(s)).toEqual({ kind: "ready" });
-    expect(s.tokenCalls).toEqual([]);
-    expect(s.fake.log.connects).toEqual([]);
-  });
-
-  it("returns auth-required listing every missing credential, without connecting anything", async () => {
-    const s = setup({ servers: ["a", "b", "c"], tokens: { a: null, c: null } });
-    expect(await prepare(s)).toEqual({ kind: "auth-required", servers: ["a", "c"] });
-    expect(s.fake.log.connects).toEqual([]);
-  });
-
-  it("returns auth-required when the server rejects the token", async () => {
-    const s = setup({ servers: ["a", "b"], mcp: { a: "needs-auth" } });
-    expect(await prepare(s)).toEqual({ kind: "auth-required", servers: ["a"] });
-  });
-
-  it("returns unavailable for a server the host could not connect, and still connects the others", async () => {
-    const s = setup({ servers: ["a", "b"], mcp: { a: "unavailable" } });
-    expect(await prepare(s)).toEqual({ kind: "unavailable", servers: ["a"] });
-    expect(s.fake.log.connects).toHaveLength(2);
-  });
-
-  it("prefers auth-required when one server needs auth and another is unavailable", async () => {
-    const s = setup({ servers: ["a", "b"], mcp: { a: "unavailable", b: "needs-auth" } });
-    expect(await prepare(s)).toEqual({ kind: "auth-required", servers: ["b"] });
-  });
-
-  it("lets a token lookup failure propagate", async () => {
+describe("createMcpAccess", () => {
+  it("adds and connects every server without blocking", async () => {
     const fake = createFakeHost();
     const mcp = createMcpAccess({
       host: fake.host,
-      store: { listMcpServers: () => [{ name: "a", url: "http://a", oauth: {} }] } as any,
-      oauth: {
-        accessToken: async () => {
-          throw new Error("token endpoint down");
-        },
-      } as any,
-      directoryOf: () => "/ws/alice",
+      store: { listMcpServers: () => [server()] },
+      directoryOf: () => "/ws",
     });
-    await expect(mcp.prepare("alice", "/ws/alice")).rejects.toThrow("token endpoint down");
-  });
-});
 
-describe("createMcpAccess.list", () => {
-  it("combines the registered servers, runtime status and credential", async () => {
-    const fake = createFakeHost({ mcpList: [{ name: "a", status: "connected" }] });
+    await mcp.prepare("alice", "/ws");
+
+    expect(fake.log.mcpAdds).toEqual([
+      { directory: "/ws", server: "a", config: { type: "remote", url: "http://a" } },
+    ]);
+    expect(fake.log.connects).toEqual([{ directory: "/ws", server: "a" }]);
+  });
+
+  it("keeps going when one server fails to connect", async () => {
+    const fake = createFakeHost({ mcp: { a: "unavailable" } });
     const mcp = createMcpAccess({
       host: fake.host,
-      store: {
-        listMcpServers: () => [
-          { name: "a", url: "http://a", oauth: null },
-          { name: "b", url: "http://b", oauth: {} },
-          { name: "c", url: "http://c", oauth: {} },
-        ],
-        getCredential: (userId: string, server: string) => (server === "b" ? "cipher" : undefined),
-      } as any,
-      oauth: { accessToken: async () => null } as any,
-      directoryOf: () => "/ws/alice",
+      store: { listMcpServers: () => [server("a"), server("b", "http://b")] },
+      directoryOf: () => "/ws",
+    });
+
+    await expect(mcp.prepare("alice", "/ws")).resolves.toBeUndefined();
+    expect(fake.log.connects.map((call: any) => call.server)).toEqual(["a", "b"]);
+  });
+
+  it("finds the integration and starts an OAuth attempt", async () => {
+    const fake = createFakeHost({
+      integrations: [
+        {
+          id: "mcp_1",
+          name: "a",
+          metadata: { source: "mcp" },
+          methods: [{ id: "login", type: "oauth", label: "a" }],
+          connections: [],
+        },
+      ],
+    });
+    const mcp = createMcpAccess({
+      host: fake.host,
+      store: { listMcpServers: () => [server()] },
+      directoryOf: () => "/ws",
+    });
+
+    expect(await mcp.authorize("alice", "a")).toEqual({
+      attemptID: "att_1",
+      url: "http://auth/1",
+      instructions: "",
+      mode: "auto",
+    });
+    expect(fake.log.mcpAdds).toHaveLength(1);
+  });
+
+  it("reports runtime status and the credential-backed authorization", async () => {
+    const fake = createFakeHost({
+      mcpList: [{ name: "a", status: "connected" }],
+      integrations: [
+        {
+          id: "mcp_1",
+          name: "a",
+          metadata: { source: "mcp" },
+          methods: [{ id: "login", type: "oauth", label: "a" }],
+          connections: [{ type: "credential", status: { status: "connected" } }],
+        },
+      ],
+    });
+    const mcp = createMcpAccess({
+      host: fake.host,
+      store: { listMcpServers: () => [server()] },
+      directoryOf: () => "/ws",
     });
 
     expect(await mcp.list("alice")).toEqual([
-      { name: "a", url: "http://a", oauth: false, authorized: true, status: "connected" },
-      { name: "b", url: "http://b", oauth: true, authorized: true, status: "idle" },
-      { name: "c", url: "http://c", oauth: true, authorized: false, status: "idle" },
+      { name: "a", url: "http://a", oauth: true, authorized: true, status: "connected" },
     ]);
   });
 });

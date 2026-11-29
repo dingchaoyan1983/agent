@@ -1,11 +1,9 @@
 import { mkdtemp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { randomBytes } from "node:crypto";
 import { createHost } from "../../src/host.ts";
 import { providers } from "../../src/providers.ts";
 import { openStore } from "../../src/store.ts";
-import { createOAuth } from "../../src/oauth.ts";
 import { createWorkspaces, DISABLED_TOOLS } from "../../src/workspace.ts";
 import { createSessions } from "../../src/sessions.ts";
 import { createForms } from "../../src/forms.ts";
@@ -63,13 +61,11 @@ export async function startE2eApp() {
   await mkdir(skillsDir, { recursive: true });
   const host = await createHost({ isolatedHome: join(root, "home"), providers, tools: DISABLED_TOOLS });
   const store = openStore(":memory:");
-  const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
   const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
   const forms = createForms({ host });
   const mcp = createMcpAccess({
     host,
     store,
-    oauth,
     directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
   });
   const sessions = createSessions({
@@ -82,7 +78,6 @@ export async function startE2eApp() {
   const app = createApp({
     verify: async (token) => (token.startsWith("good-") ? { userId: token.slice("good-".length) } : null),
     workspaces,
-    oauth,
     mcp,
     sessions,
     forms,

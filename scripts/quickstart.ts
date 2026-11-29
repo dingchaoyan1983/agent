@@ -12,7 +12,6 @@ me.listen(9100, "127.0.0.1");
 const env = {
   BACKEND_ME_URL: "http://127.0.0.1:9100/me",
   PUBLIC_BASE_URL: "http://localhost:4400",
-  TOKEN_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
   MODEL_PROVIDER: "dmxapi",
   MODEL_ID: "deepseek-v4.1-flash-1017",
   ...process.env,

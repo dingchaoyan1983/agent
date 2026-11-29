@@ -24,10 +24,43 @@ async function formError(res: Response): Promise<HttpError> {
   return new HttpError(res.status, body.error ?? `请求失败（${res.status}）`, body.servers);
 }
 
-export async function startOAuth(server: string): Promise<string> {
-  const res = await fetch(`/oauth/${encodeURIComponent(server)}/start`);
+export type McpAuthAttempt = {
+  attemptID: string;
+  url: string;
+  instructions: string;
+  mode: "auto" | "code";
+};
+
+export async function authorizeMcp(name: string): Promise<McpAuthAttempt> {
+  const res = await fetch(`/mcp/${encodeURIComponent(name)}/authorize`, { method: "POST" });
   if (!res.ok) throw await httpError(res);
-  return (await res.json()).authorizationUrl;
+  return res.json();
+}
+
+export async function mcpAuthStatus(name: string, attemptID: string): Promise<{ status: string; message?: string }> {
+  const res = await fetch(
+    `/mcp/${encodeURIComponent(name)}/authorize/${encodeURIComponent(attemptID)}`,
+  );
+  if (!res.ok) throw await httpError(res);
+  return res.json();
+}
+
+export async function completeMcpAuth(name: string, attemptID: string, code?: string): Promise<void> {
+  const res = await fetch(
+    `/mcp/${encodeURIComponent(name)}/authorize/${encodeURIComponent(attemptID)}/complete`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(code === undefined ? {} : { code }),
+    },
+  );
+  if (!res.ok && res.status !== 404) throw await httpError(res);
+}
+
+export async function cancelMcpAuth(name: string, attemptID: string): Promise<void> {
+  await fetch(`/mcp/${encodeURIComponent(name)}/authorize/${encodeURIComponent(attemptID)}`, {
+    method: "DELETE",
+  });
 }
 
 export type McpStatus = {

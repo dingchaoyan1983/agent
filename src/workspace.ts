@@ -38,9 +38,7 @@ export const DISABLED_TOOLS = [
 export function buildWorkspaceConfig(servers: McpServer[]) {
   return {
     mcp: {
-      servers: Object.fromEntries(
-        servers.filter((s) => s.oauth === null).map((s) => [s.name, { type: "remote", url: s.url }]),
-      ),
+      servers: Object.fromEntries(servers.map((server) => [server.name, server.config])),
     },
   };
 }

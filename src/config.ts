@@ -10,7 +10,6 @@ const schema = z
     DATA_DIR: z.string().default("./data"),
     BACKEND_ME_URL: z.url(),
     PUBLIC_BASE_URL: z.url(),
-    TOKEN_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "TOKEN_KEY 需要 64 位十六进制字符"),
     MODEL_PROVIDER: z.string().min(1),
     MODEL_ID: z.string().min(1),
     ATTACHMENT_MAX_MB: z.coerce.number().positive().max(20, "SDK 单个附件上限为 20 MB").default(5),

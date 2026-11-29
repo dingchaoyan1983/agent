@@ -1,11 +1,5 @@
-import type { Host } from "./host.ts";
-import type { Store } from "./store.ts";
-import type { createOAuth } from "./oauth.ts";
-
-export type McpResult =
-  | { kind: "ready" }
-  | { kind: "auth-required"; servers: string[] }
-  | { kind: "unavailable"; servers: string[] };
+import type { Host, McpConfig } from "./host.ts";
+import type { Store, McpServer } from "./store.ts";
 
 export type McpStatus = {
   name: string;
@@ -15,53 +9,137 @@ export type McpStatus = {
   status: string;
 };
 
+export type McpAuth = {
+  attemptID: string;
+  url: string;
+  instructions: string;
+  mode: "auto" | "code";
+};
+
 export function createMcpAccess(deps: {
-  host: Pick<Host, "mcp">;
-  store: Pick<Store, "listMcpServers" | "getCredential">;
-  oauth: Pick<ReturnType<typeof createOAuth>, "accessToken">;
+  host: Pick<Host, "mcp" | "integration">;
+  store: Pick<Store, "listMcpServers">;
   directoryOf: (userId: string) => string | undefined;
 }) {
+  const serverFor = (name: string) => deps.store.listMcpServers().find((entry) => entry.name === name);
+
+  const ensureAdded = async (directory: string, server: { name: string; config: McpConfig }) => {
+    await deps.host.mcp.add({
+      directory,
+      server: server.name,
+      config: server.config as McpConfig,
+    });
+  };
+
+  const integrationFor = async (directory: string, name: string) => {
+    const integrations = await deps.host.integration.list(directory);
+    return integrations.find((entry) => entry.metadata?.source === "mcp" && entry.name === name);
+  };
+
   return {
-    async prepare(userId: string, directory: string): Promise<McpResult> {
-      const servers = deps.store.listMcpServers().filter((s) => s.oauth);
-
-      const candidates: { name: string; url: string; token: string }[] = [];
-      const missing: string[] = [];
-      for (const s of servers) {
-        const token = await deps.oauth.accessToken(userId, s.name);
-        if (token) candidates.push({ name: s.name, url: s.url, token });
-        else missing.push(s.name);
+    async prepare(_userId: string, directory: string): Promise<void> {
+      for (const server of deps.store.listMcpServers()) {
+        try {
+          await ensureAdded(directory, server);
+          await deps.host.mcp.connect({
+            directory,
+            server: server.name,
+          });
+        } catch (err) {
+          console.error(`mcp ${server.name} prepare failed:`, err);
+        }
       }
-      if (missing.length > 0) return { kind: "auth-required", servers: missing };
-
-      const needsAuth: string[] = [];
-      const unavailable: string[] = [];
-      for (const c of candidates) {
-        const outcome = await deps.host.mcp.connect({ directory, server: c.name, url: c.url, token: c.token });
-        if (outcome === "needs-auth") needsAuth.push(c.name);
-        else if (outcome === "unavailable") unavailable.push(c.name);
-      }
-      if (needsAuth.length > 0) return { kind: "auth-required", servers: needsAuth };
-      if (unavailable.length > 0) return { kind: "unavailable", servers: unavailable };
-      return { kind: "ready" };
     },
 
     async list(userId: string): Promise<McpStatus[]> {
       const servers = deps.store.listMcpServers();
       if (servers.length === 0) return [];
       const directory = deps.directoryOf(userId);
-      let runtime: { name: string; status: string }[] = [];
-      if (directory) {
-        runtime = await deps.host.mcp.list(directory).catch(() => []);
-      }
-      const byName = new Map(runtime.map((entry) => [entry.name, entry.status]));
-      return servers.map((server) => ({
-        name: server.name,
-        url: server.url,
-        oauth: Boolean(server.oauth),
-        authorized: server.oauth ? Boolean(deps.store.getCredential(userId, server.name)) : true,
-        status: byName.get(server.name) ?? "idle",
-      }));
+      const oauthOf = (server: McpServer) => server.config.oauth !== false;
+      if (!directory)
+        return servers.map((server) => ({
+          name: server.name,
+          url: server.config.url,
+          oauth: oauthOf(server),
+          authorized: false,
+          status: "idle",
+        }));
+
+      const [runtime, integrations] = await Promise.all([
+        deps.host.mcp.list(directory).catch(() => []),
+        deps.host.integration.list(directory).catch(() => []),
+      ]);
+      const statusByName = new Map(runtime.map((entry) => [entry.name, entry.status]));
+      return servers.map((server) => {
+        const oauth = oauthOf(server);
+        const integration = integrations.find(
+          (entry) => entry.metadata?.source === "mcp" && entry.name === server.name,
+        );
+        const connection = integration?.connections.find((entry) => entry.type === "credential");
+        return {
+          name: server.name,
+          url: server.config.url,
+          oauth,
+          authorized: !oauth || Boolean(connection && connection.status?.status !== "needs_auth"),
+          status: statusByName.get(server.name) ?? "idle",
+        };
+      });
+    },
+
+    async authorize(userId: string, name: string): Promise<McpAuth | undefined> {
+      const directory = deps.directoryOf(userId);
+      const server = serverFor(name);
+      if (!directory || !server) return undefined;
+      await ensureAdded(directory, server);
+      const integration = await integrationFor(directory, name);
+      const method = integration?.methods.find((entry) => entry.type === "oauth");
+      if (!integration || !method) return undefined;
+      const attempt = await deps.host.integration.oauthConnect({
+        directory,
+        integrationID: integration.id,
+        methodID: method.id,
+      });
+      return {
+        attemptID: attempt.attemptID,
+        url: attempt.url,
+        instructions: attempt.instructions,
+        mode: attempt.mode,
+      };
+    },
+
+    async authorizeStatus(userId: string, name: string, attemptID: string) {
+      const directory = deps.directoryOf(userId);
+      const integration = directory ? await integrationFor(directory, name) : undefined;
+      if (!directory || !integration) return undefined;
+      return deps.host.integration.oauthStatus({
+        directory,
+        integrationID: integration.id,
+        attemptID,
+      });
+    },
+
+    async authorizeComplete(userId: string, name: string, attemptID: string, code?: string) {
+      const directory = deps.directoryOf(userId);
+      const integration = directory ? await integrationFor(directory, name) : undefined;
+      if (!directory || !integration) return false;
+      await deps.host.integration.oauthComplete({
+        directory,
+        integrationID: integration.id,
+        attemptID,
+        ...(code === undefined ? {} : { code }),
+      });
+      return true;
+    },
+
+    async authorizeCancel(userId: string, name: string, attemptID: string) {
+      const directory = deps.directoryOf(userId);
+      const integration = directory ? await integrationFor(directory, name) : undefined;
+      if (!directory || !integration) return;
+      await deps.host.integration.oauthCancel({
+        directory,
+        integrationID: integration.id,
+        attemptID,
+      });
     },
   };
 }

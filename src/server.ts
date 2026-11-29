@@ -4,7 +4,6 @@ import { loadConfig } from "./config.ts";
 import { openStore } from "./store.ts";
 import { createVerifier } from "./auth.ts";
 import { createWorkspaces, DISABLED_TOOLS } from "./workspace.ts";
-import { createOAuth } from "./oauth.ts";
 import { createHost } from "./host.ts";
 import { providers } from "./providers.ts";
 import { createSessions } from "./sessions.ts";
@@ -24,11 +23,6 @@ const host = await createHost({
   providers,
   tools: DISABLED_TOOLS,
 });
-const oauth = createOAuth({
-  store,
-  key: Buffer.from(config.TOKEN_KEY, "hex"),
-  redirectUri: `${config.PUBLIC_BASE_URL}/oauth/callback`,
-});
 const workspaces = createWorkspaces({
   store,
   rootDir: join(dataDir, "users"),
@@ -38,7 +32,6 @@ const forms = createForms({ host });
 const mcp = createMcpAccess({
   host,
   store,
-  oauth,
   directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
 });
 const sessions = createSessions({
@@ -52,7 +45,6 @@ const sessions = createSessions({
 const app = createApp({
   verify: createVerifier(config.BACKEND_ME_URL),
   workspaces,
-  oauth,
   mcp,
   sessions,
   forms,

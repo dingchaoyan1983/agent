@@ -9,7 +9,6 @@ export default defineConfig({
     proxy: {
       "/workspace": gateway,
       "/sessions": gateway,
-      "/oauth": gateway,
       "/mcp": gateway,
     },
   },

@@ -1,10 +1,11 @@
-import type { Host, HostEvent, McpOutcome } from "../../src/host.ts";
+import type { Host, HostEvent, IntegrationSummary, McpOutcome } from "../../src/host.ts";
 
 // In-memory Host. Events have a single-consumer queue: unlike the real SDK, which broadcasts to every subscriber,
 // concurrent subscribers here compete for events. Emit one terminal event per Run a test starts.
 export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
   mcpList?: { name: string; status: string }[];
+  integrations?: IntegrationSummary[];
   failForms?: boolean;
   messages?: unknown[];
   message?: unknown;
@@ -29,6 +30,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     cancels: [] as unknown[],
     formsList: [] as string[],
     connects: [] as unknown[],
+    mcpAdds: [] as unknown[],
     messageQueries: [] as unknown[],
     messageGets: [] as unknown[],
     sessionList: [] as unknown[],
@@ -112,11 +114,21 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       },
     },
     mcp: {
+      add: async (input) => {
+        log.mcpAdds.push(input);
+      },
       connect: async (input) => {
         log.connects.push(input);
         return options.mcp?.[input.server] ?? "connected";
       },
       list: async () => options.mcpList ?? [],
+    },
+    integration: {
+      list: async () => options.integrations ?? [],
+      oauthConnect: async () => ({ attemptID: "att_1", url: "http://auth/1", instructions: "", mode: "auto" }),
+      oauthStatus: async () => ({ status: "pending" }),
+      oauthComplete: async () => {},
+      oauthCancel: async () => {},
     },
     messages: {
       list: async (input) => {

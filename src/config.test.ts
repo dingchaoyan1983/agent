@@ -4,7 +4,6 @@ import { loadConfig } from "./config.ts";
 const valid = {
   BACKEND_ME_URL: "http://backend.local/api/me",
   PUBLIC_BASE_URL: "http://localhost:4400",
-  TOKEN_KEY: "a".repeat(64),
   MODEL_PROVIDER: "dmxapi",
   MODEL_ID: "deepseek-v4.1-flash-1017",
 };
@@ -19,10 +18,6 @@ describe("loadConfig", () => {
   it("defaults HOST to 127.0.0.1 and accepts an override", () => {
     expect(loadConfig(valid).HOST).toBe("127.0.0.1");
     expect(loadConfig({ ...valid, HOST: "0.0.0.0" }).HOST).toBe("0.0.0.0");
-  });
-
-  it("rejects a TOKEN_KEY that is not 64 hex characters", () => {
-    expect(() => loadConfig({ ...valid, TOKEN_KEY: "short" })).toThrow();
   });
 
   it("rejects a model that is not in the provider whitelist", () => {

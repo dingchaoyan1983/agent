@@ -14,6 +14,11 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
     add: [] as any[],
     connect: [] as any[],
     list: [] as any[],
+    integrationList: [] as any[],
+    oauthConnect: [] as any[],
+    oauthStatus: [] as any[],
+    oauthComplete: [] as any[],
+    oauthCancel: [] as any[],
     messages: [] as any[],
     sessionList: [] as any[],
     sessionGet: [] as any[],
@@ -79,6 +84,46 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
         return { data: status ? [{ name: "s", status }] : [] };
       },
     },
+    integration: {
+      list: async (input: any) => {
+        calls.integrationList.push(input);
+        return {
+          data: [
+            {
+              id: "mcp_1",
+              name: "s",
+              metadata: { source: "mcp" },
+              methods: [{ id: "login", type: "oauth", label: "s" }],
+              connections: [],
+            },
+          ],
+        };
+      },
+      oauth: {
+        connect: async (input: any) => {
+          calls.oauthConnect.push(input);
+          return {
+            data: {
+              attemptID: "att_1",
+              url: "http://auth/1",
+              instructions: "",
+              mode: "auto",
+              time: { created: 0, expires: 0 },
+            },
+          };
+        },
+        status: async (input: any) => {
+          calls.oauthStatus.push(input);
+          return { data: { status: "pending", time: { created: 0, expires: 0 } } };
+        },
+        complete: async (input: any) => {
+          calls.oauthComplete.push(input);
+        },
+        cancel: async (input: any) => {
+          calls.oauthCancel.push(input);
+        },
+      },
+    },
     message: {
       list: async (input: any) => {
         calls.messages.push(input);
@@ -92,7 +137,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
   return { calls, host: adaptSdk(sdk as any) };
 };
 
-const connectInput = { directory: "/ws/alice", server: "s", url: "http://s.local/mcp", token: "tok" };
+const connectInput = { directory: "/ws/alice", server: "s" };
 const location = { directory: "/ws/alice" };
 const messagePage = { data: [{ type: "user" }], cursor: { previous: "p1" } };
 const sessionPage = {
@@ -154,12 +199,9 @@ describe("adaptSdk", () => {
     expect(calls.cancel).toStrictEqual([{ sessionID: "ses_1", formID: "frm_1", message: undefined }]);
   });
 
-  it("adds, connects and checks an MCP server, sending the token as a Bearer header", async () => {
+  it("connects and checks an MCP server", async () => {
     const { calls, host } = stub();
     expect(await host.mcp.connect(connectInput)).toBe("connected");
-    expect(calls.add).toEqual([
-      { server: "s", location, config: { type: "remote", url: "http://s.local/mcp", headers: { Authorization: "Bearer tok" } } },
-    ]);
     expect(calls.connect).toEqual([{ server: "s", location }]);
     expect(calls.list).toEqual([{ location }]);
   });
@@ -179,9 +221,57 @@ describe("adaptSdk", () => {
     expect(await host.mcp.connect(connectInput)).toBe("unavailable");
   });
 
-  it.each(["add", "connect", "list"] as const)("maps an SDK exception from %s to unavailable instead of throwing", async (throwOn) => {
+  it.each(["connect", "list"] as const)("maps an SDK exception from %s to unavailable instead of throwing", async (throwOn) => {
     const { host } = stub({ throwOn });
     expect(await host.mcp.connect(connectInput)).toBe("unavailable");
+  });
+
+  it("adds an MCP server with its remote config", async () => {
+    const { calls, host } = stub();
+    await host.mcp.add({ directory: "/ws/alice", server: "s", config: { type: "remote", url: "http://s.local/mcp" } });
+    expect(calls.add).toEqual([
+      { server: "s", location, config: { type: "remote", url: "http://s.local/mcp" } },
+    ]);
+  });
+
+  it("maps the integration list and starts an OAuth attempt", async () => {
+    const { calls, host } = stub();
+    const list = await host.integration.list("/ws/alice");
+    expect(list).toEqual([
+      {
+        id: "mcp_1",
+        name: "s",
+        metadata: { source: "mcp" },
+        methods: [{ id: "login", type: "oauth", label: "s" }],
+        connections: [],
+      },
+    ]);
+
+    const attempt = await host.integration.oauthConnect({
+      directory: "/ws/alice",
+      integrationID: "mcp_1",
+      methodID: "login",
+    });
+    expect(attempt).toEqual({ attemptID: "att_1", url: "http://auth/1", instructions: "", mode: "auto" });
+    expect(calls.oauthConnect).toEqual([
+      { integrationID: "mcp_1", methodID: "login", location },
+    ]);
+  });
+
+  it("forwards the OAuth status, complete and cancel calls", async () => {
+    const { calls, host } = stub();
+    expect(
+      await host.integration.oauthStatus({ directory: "/ws/alice", integrationID: "mcp_1", attemptID: "att_1" }),
+    ).toEqual({ status: "pending" });
+    await host.integration.oauthComplete({
+      directory: "/ws/alice",
+      integrationID: "mcp_1",
+      attemptID: "att_1",
+      code: "123",
+    });
+    await host.integration.oauthCancel({ directory: "/ws/alice", integrationID: "mcp_1", attemptID: "att_1" });
+    expect(calls.oauthComplete).toEqual([{ integrationID: "mcp_1", attemptID: "att_1", code: "123", location }]);
+    expect(calls.oauthCancel).toEqual([{ integrationID: "mcp_1", attemptID: "att_1", location }]);
   });
 
   it("delegates close to the SDK", async () => {

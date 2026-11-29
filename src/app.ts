@@ -7,7 +7,6 @@ import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFil
 import type { Forms, FormResult } from "./forms.ts";
 import type { McpAccess } from "./mcp.ts";
 import type { MessageType } from "./host.ts";
-import type { createOAuth } from "./oauth.ts";
 import type { createSessions } from "./sessions.ts";
 import type { createWorkspaces } from "./workspace.ts";
 
@@ -18,6 +17,7 @@ const MessageBody = z
   });
 const FormReplyBody = z.object({ answer: z.record(z.string(), z.unknown()) });
 const FormCancelBody = z.object({ message: z.string().optional() });
+const AuthCodeBody = z.object({ code: z.string().optional() });
 
 const FORM_FAILURES = {
   "not-found": { status: 404, error: "Form not found or already closed" },
@@ -39,8 +39,7 @@ const respondForm = (ctx: Context, result: FormResult) => {
 export type AppDeps = {
   verify: Verify;
   workspaces: Pick<ReturnType<typeof createWorkspaces>, "provision">;
-  oauth: Pick<ReturnType<typeof createOAuth>, "start" | "complete">;
-  mcp: Pick<McpAccess, "list">;
+  mcp: Pick<McpAccess, "list" | "authorize" | "authorizeStatus" | "authorizeComplete" | "authorizeCancel">;
   sessions: ReturnType<typeof createSessions>;
   forms: Pick<Forms, "reply" | "cancel" | "pending">;
   limits: AttachmentLimits;
@@ -63,20 +62,50 @@ export function createApp(deps: AppDeps) {
     ctx.body = { data: await deps.mcp.list(ctx.state.userId) };
   });
 
-  router.get("/oauth/:server/start", auth, (ctx) => {
-    ctx.body = { authorizationUrl: deps.oauth.start(ctx.state.userId, ctx.params.server) };
+  router.post("/mcp/:name/authorize", auth, async (ctx) => {
+    const attempt = await deps.mcp.authorize(ctx.state.userId, ctx.params.name);
+    if (!attempt) {
+      ctx.status = 404;
+      ctx.body = { error: "mcp not found or has no oauth method" };
+      return;
+    }
+    ctx.body = attempt;
   });
 
-  router.get("/oauth/callback", async (ctx) => {
-    try {
-      const { server } = await deps.oauth.complete(String(ctx.query.state ?? ""), String(ctx.query.code ?? ""));
-      ctx.type = "html";
-      ctx.body = `<!doctype html><meta charset="utf-8"><p>授权完成，可以关闭此页面。</p><script>window.opener?.postMessage({ type: "oauth-complete", server: ${JSON.stringify(server).replace(/</g, "\\u003c")} }, "*");</script>`;
-    } catch (err) {
-      console.error("oauth callback failed:", err);
-      ctx.status = 400;
-      ctx.body = { error: "授权失败，请重新发起授权" };
+  router.get("/mcp/:name/authorize/:attemptID", auth, async (ctx) => {
+    const status = await deps.mcp.authorizeStatus(ctx.state.userId, ctx.params.name, ctx.params.attemptID);
+    if (!status) {
+      ctx.status = 404;
+      ctx.body = { error: "authorization attempt not found" };
+      return;
     }
+    ctx.body = status;
+  });
+
+  router.post("/mcp/:name/authorize/:attemptID/complete", auth, async (ctx) => {
+    const parsed = AuthCodeBody.safeParse(ctx.request.body ?? {});
+    if (!parsed.success) {
+      ctx.status = 400;
+      ctx.body = { error: "invalid body" };
+      return;
+    }
+    const done = await deps.mcp.authorizeComplete(
+      ctx.state.userId,
+      ctx.params.name,
+      ctx.params.attemptID,
+      parsed.data.code,
+    );
+    if (!done) {
+      ctx.status = 404;
+      ctx.body = { error: "authorization attempt not found" };
+      return;
+    }
+    ctx.status = 204;
+  });
+
+  router.delete("/mcp/:name/authorize/:attemptID", auth, async (ctx) => {
+    await deps.mcp.authorizeCancel(ctx.state.userId, ctx.params.name, ctx.params.attemptID);
+    ctx.status = 204;
   });
 
   router.get("/sessions", auth, async (ctx) => {
@@ -144,14 +173,6 @@ export function createApp(deps: AppDeps) {
       case "busy":
         ctx.status = 409;
         ctx.body = { error: "session is busy" };
-        return;
-      case "auth-required":
-        ctx.status = 428;
-        ctx.body = { error: "authorization required", servers: result.servers };
-        return;
-      case "mcp-unavailable":
-        ctx.status = 502;
-        ctx.body = { error: "mcp unavailable", servers: result.servers };
         return;
       case "started":
         ctx.status = 200;

@@ -36,12 +36,13 @@ const deps = (over: Partial<Parameters<typeof createApp>[0]> = {}) =>
   ({
     verify: async (t: string) => (t === "good" ? { userId: "alice" } : null),
     workspaces: { provision: async (userId: string) => ({ directory: `/ws/${userId}` }) },
-    oauth: {
-      start: (_u: string, s: string) => `http://auth.local/authorize?server=${s}`,
-      complete: async () => ({ userId: "alice", server: "secure" }),
-      accessToken: async () => "AT",
+    mcp: {
+      list: async () => [],
+      authorize: async () => ({ attemptID: "att_1", url: "http://auth/1", instructions: "", mode: "auto" }),
+      authorizeStatus: async () => ({ status: "pending" }),
+      authorizeComplete: async () => true,
+      authorizeCancel: async () => {},
     },
-    mcp: { list: async () => [] },
     sessions: sessionsStub(),
     forms: formsStub(),
     limits: { maxBytes: 16, maxCount: 2 },
@@ -89,16 +90,6 @@ describe("routes", () => {
     });
   });
 
-  it("notifies the opener when an OAuth callback completes", async () => {
-    await withServer(createApp(deps()), async (base) => {
-      const res = await fetch(`${base}/oauth/callback?state=s&code=c`);
-      expect(res.status).toBe(200);
-      const body = await res.text();
-      expect(body).toContain("oauth-complete");
-      expect(body).toContain('"secure"');
-    });
-  });
-
   it("provisions the workspace for the authenticated user", async () => {
     await withServer(createApp(deps()), async (base) => {
       const res = await fetch(`${base}/workspace`, { method: "POST", headers: { cookie: "admin-token=good" } });
@@ -115,6 +106,22 @@ describe("routes", () => {
     });
   });
 
+  it("starts an MCP authorization attempt", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await fetch(`${base}/mcp/example/authorize`, {
+        method: "POST",
+        headers: { cookie: "admin-token=good" },
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        attemptID: "att_1",
+        url: "http://auth/1",
+        instructions: "",
+        mode: "auto",
+      });
+    });
+  });
+
   it("returns 400 for an invalid body before touching the session", async () => {
     const calls: unknown[] = [];
     const sessions = sessionsStub({ send: async (...args: unknown[]) => void calls.push(args) });
@@ -128,8 +135,6 @@ describe("routes", () => {
   it.each([
     [{ kind: "not-found" }, 404, { error: "not found" }],
     [{ kind: "busy" }, 409, { error: "session is busy" }],
-    [{ kind: "auth-required", servers: ["secure"] }, 428, { error: "authorization required", servers: ["secure"] }],
-    [{ kind: "mcp-unavailable", servers: ["secure"] }, 502, { error: "mcp unavailable", servers: ["secure"] }],
   ])("maps the send result %j to status %i", async (result, status, body) => {
     const sessions = sessionsStub({ send: async () => result });
     await withServer(createApp(deps({ sessions } as any)), async (base) => {
