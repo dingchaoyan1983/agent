@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { browserPlatform } from "./browserPlatform.ts";
 import { createChatClient, type ChatClient, type ChatState } from "./core/chat.ts";
-import type { Message } from "./core/reply.ts";
+import { latestSubagentIds, type Message } from "./core/reply.ts";
 
 export const chat: ChatClient = createChatClient({ platform: browserPlatform });
 
@@ -18,7 +18,8 @@ export function useMessages(id: string | null): Message[] {
 }
 
 export function useLiveSubagentIds(): Set<string> {
-  return chat.getLiveSubagentIds(useMessages(chat.getSnapshot().sessionId));
+  const messages = useMessages(chat.getSnapshot().sessionId);
+  return useMemo(() => latestSubagentIds(messages), [messages]);
 }
 
 if (import.meta.hot) import.meta.hot.dispose(() => chat.dispose());
