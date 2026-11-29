@@ -162,9 +162,9 @@ describe("routes", () => {
   });
 
   it.each([
-    [{ kind: "not-found" }, 404, { error: "表单不存在或已结束" }],
-    [{ kind: "invalid-answer" }, 400, { error: "答案不符合表单定义" }],
-    [{ kind: "conflict" }, 409, { error: "表单已失效或已被处理" }],
+    [{ kind: "not-found" }, 404, { error: "Form not found or already closed" }],
+    [{ kind: "invalid-answer" }, 400, { error: "Answer does not match the Form definition" }],
+    [{ kind: "conflict" }, 409, { error: "Form has expired or already been handled" }],
   ])("maps the Form result %j to status %i for reply and cancel", async (result, status, body) => {
     const forms = formsStub({ reply: async () => result, cancel: async () => result });
     await withServer(createApp(deps({ forms } as any)), async (base) => {

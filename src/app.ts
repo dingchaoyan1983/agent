@@ -16,9 +16,9 @@ const FormReplyBody = z.object({ answer: z.record(z.string(), z.unknown()) });
 const FormCancelBody = z.object({ message: z.string().optional() });
 
 const FORM_FAILURES = {
-  "not-found": { status: 404, error: "表单不存在或已结束" },
-  "invalid-answer": { status: 400, error: "答案不符合表单定义" },
-  conflict: { status: 409, error: "表单已失效或已被处理" },
+  "not-found": { status: 404, error: "Form not found or already closed" },
+  "invalid-answer": { status: 400, error: "Answer does not match the Form definition" },
+  conflict: { status: 409, error: "Form has expired or already been handled" },
 } as const;
 
 const respondForm = (ctx: Context, result: FormResult) => {
