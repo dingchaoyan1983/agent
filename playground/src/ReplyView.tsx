@@ -1,5 +1,5 @@
 import { toBlocks, isSubagentPart, type Part, type ToolPart } from "./core/reply.ts";
-import { useRunning } from "./useChat.ts";
+import { useLiveSubagentIds, useRunning } from "./useChat.ts";
 
 const EDIT_TOOLS = new Set(["edit", "write"]);
 const TOOL_STATUS: Record<ToolPart["status"], string> = { running: "进行中", done: "完成", failed: "失败" };
@@ -21,14 +21,9 @@ function Diff({ patch }: { patch: string }) {
   );
 }
 
-function PartView({
-  part,
-  liveSubagentIds,
-}: {
-  part: Part;
-  liveSubagentIds: Set<string>;
-}) {
+function PartView({ part }: { part: Part }) {
   const running = useRunning();
+  const liveSubagentIds = useLiveSubagentIds();
   if (part.kind === "tool") {
     if (isSubagentPart(part)) {
       const active =
@@ -59,7 +54,7 @@ function PartView({
   return <>{part.text}</>;
 }
 
-function WorkGroup({ parts, liveSubagentIds }: { parts: Part[]; liveSubagentIds: Set<string> }) {
+function WorkGroup({ parts }: { parts: Part[] }) {
   const tasks = parts.filter((part): part is ToolPart => isSubagentPart(part));
   const rest: Part[] = parts.filter((part) => !isSubagentPart(part));
   const tools = rest.flatMap((part) => (part.kind === "tool" ? [part] : []));
@@ -76,13 +71,13 @@ function WorkGroup({ parts, liveSubagentIds }: { parts: Part[]; liveSubagentIds:
   return (
     <>
       {tasks.map((part) => (
-        <PartView key={part.id} part={part} liveSubagentIds={liveSubagentIds} />
+        <PartView key={part.id} part={part} />
       ))}
       {rest.length > 0 && (
         <details className="work">
           <summary>{summary}</summary>
           {rest.map((part, i) => (
-            <PartView key={i} part={part} liveSubagentIds={liveSubagentIds} />
+            <PartView key={i} part={part} />
           ))}
         </details>
       )}
@@ -90,13 +85,7 @@ function WorkGroup({ parts, liveSubagentIds }: { parts: Part[]; liveSubagentIds:
   );
 }
 
-export function ReplyBody({
-  parts,
-  liveSubagentIds,
-}: {
-  parts: Part[];
-  liveSubagentIds: Set<string>;
-}) {
+export function ReplyBody({ parts }: { parts: Part[] }) {
   const blocks = toBlocks(parts);
   return (
     <>
@@ -104,7 +93,7 @@ export function ReplyBody({
         block.kind === "text" ? (
           <span key={i}>{block.text}</span>
         ) : (
-          <WorkGroup key={i} parts={block.parts} liveSubagentIds={liveSubagentIds} />
+          <WorkGroup key={i} parts={block.parts} />
         ),
       )}
     </>

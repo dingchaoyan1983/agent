@@ -14,7 +14,7 @@ import {
 } from "./api.ts";
 import { createMessageStore } from "./messageStore.ts";
 import type { Platform } from "./platform.ts";
-import { applyEvent, finishReply, updateLastAgent, type Message } from "./reply.ts";
+import { applyEvent, finishReply, latestSubagentIds, updateLastAgent, type Message } from "./reply.ts";
 import type { StreamEvent } from "./sse.ts";
 
 const SESSION_KEY = "bv-agent.playground.session";
@@ -67,6 +67,16 @@ export function createChatClient(deps: { platform: Platform }) {
     patch({ sessionId: id });
   };
   const getMessages = (id: string | null) => (id ? store.get(id)?.messages ?? EMPTY : EMPTY);
+
+  let liveFor: Message[] | undefined;
+  let liveIds: Set<string> = new Set();
+  const getLiveSubagentIds = (messages: Message[]) => {
+    if (messages !== liveFor) {
+      liveFor = messages;
+      liveIds = latestSubagentIds(messages);
+    }
+    return liveIds;
+  };
 
   const onEvent = (event: StreamEvent) => {
     if (event.type === "session.running") {
@@ -314,6 +324,7 @@ export function createChatClient(deps: { platform: Platform }) {
   return {
     getSnapshot: () => state,
     getMessages,
+    getLiveSubagentIds,
     getOlder: (id: string | null) => (id ? store.get(id)?.older ?? null : null),
     subscribe(listener: () => void) {
       listeners.add(listener);

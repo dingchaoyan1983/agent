@@ -3,7 +3,7 @@ import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { FormCard } from "./FormCard.tsx";
 import { HttpError, attachmentUrl, type SessionSummary } from "./core/api.ts";
-import { latestSubagentIds, type ReplyStatus } from "./core/reply.ts";
+import { type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
@@ -198,7 +198,6 @@ export function App() {
   }
 
   const visible = messages.filter((m) => m.role === "user" || m.reply.parts.length > 0 || m.reply.forms.length > 0);
-  const liveSubagentIds = latestSubagentIds(messages);
   const stranded = !runningHere && needsInterrupt(messages);
 
   return (
@@ -254,7 +253,7 @@ export function App() {
             </div>
           ) : (
             <div key={i} className="agent">
-              <ReplyBody parts={m.reply.parts} liveSubagentIds={liveSubagentIds} />
+              <ReplyBody parts={m.reply.parts} />
               {STATUS_LABEL[m.reply.status] && <em>（{STATUS_LABEL[m.reply.status]}）</em>}
               {m.reply.forms.map((f) => (
                 <FormCard

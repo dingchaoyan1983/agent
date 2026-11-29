@@ -17,4 +17,8 @@ export function useMessages(id: string | null): Message[] {
   return useSyncExternalStore(chat.subscribeMessages, () => chat.getMessages(id));
 }
 
+export function useLiveSubagentIds(): Set<string> {
+  return chat.getLiveSubagentIds(useMessages(chat.getSnapshot().sessionId));
+}
+
 if (import.meta.hot) import.meta.hot.dispose(() => chat.dispose());

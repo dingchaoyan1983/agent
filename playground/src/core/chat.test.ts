@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createChatClient } from "./chat.ts";
+import type { Message } from "./reply.ts";
 
 type Handler = (event: { data: string }) => void;
 
@@ -204,6 +205,26 @@ describe("createChatClient messages", () => {
     platform.emit({ type: "session.execution.started", data: { sessionID: "ses_1" } });
     expect(chat.isSessionRunning(stale)).toBe(true);
     expect(chat.isSessionBusy("ses_1")).toBe(true);
+    chat.dispose();
+  });
+
+  it("derives live subagent ids once per message list", async () => {
+    const { chat } = await ready();
+    const messages: Message[] = [
+      {
+        role: "agent",
+        reply: {
+          parts: [
+            { kind: "tool", id: "call_1", name: "subagent", status: "done", patches: [], subagentSessionID: "ses_child" },
+          ],
+          status: "succeeded",
+          forms: [],
+        },
+      },
+    ];
+    const first = chat.getLiveSubagentIds(messages);
+    expect(first.has("call_1")).toBe(true);
+    expect(chat.getLiveSubagentIds(messages)).toBe(first);
     chat.dispose();
   });
 
