@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
-import { browserPlatform } from "./browserPlatform.ts";
 import { FormCard } from "./FormCard.tsx";
 import { HttpError, attachmentUrl, type SessionSummary } from "./core/api.ts";
-import { createChatClient } from "./core/chat.ts";
 import { latestSubagentIds, type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
 import { SessionList } from "./SessionList.tsx";
 import { setAdminToken } from "./setAdminToken.ts";
-import { useChat, useMessages } from "./useChat.ts";
+import { chat, useChat, useMessages } from "./useChat.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
 const NEAR_BOTTOM_PX = 40;
@@ -18,9 +16,8 @@ const NEAR_BOTTOM_PX = 40;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function App() {
-  const [chat] = useState(() => createChatClient({ platform: browserPlatform }));
-  const { sessions, sessionsCursor, sessionId, running, sending, live } = useChat(chat);
-  const messages = useMessages(chat, sessionId);
+  const { sessions, sessionsCursor, sessionId, running, sending, live } = useChat();
+  const messages = useMessages(sessionId);
   const older = chat.getOlder(sessionId);
 
   const [token, setToken] = useState("");
@@ -52,7 +49,6 @@ export function App() {
         showError(err);
       }
     })();
-    return () => chat.dispose();
   }, []);
 
   useEffect(() => {

@@ -1,11 +1,16 @@
 import { useSyncExternalStore } from "react";
-import type { ChatClient, ChatState } from "./core/chat.ts";
+import { browserPlatform } from "./browserPlatform.ts";
+import { createChatClient, type ChatClient, type ChatState } from "./core/chat.ts";
 import type { Message } from "./core/reply.ts";
 
-export function useChat(client: ChatClient): ChatState {
-  return useSyncExternalStore(client.subscribe, client.getSnapshot);
+export const chat: ChatClient = createChatClient({ platform: browserPlatform });
+
+export function useChat(): ChatState {
+  return useSyncExternalStore(chat.subscribe, chat.getSnapshot);
 }
 
-export function useMessages(client: ChatClient, id: string | null): Message[] {
-  return useSyncExternalStore(client.subscribeMessages, () => client.getMessages(id));
+export function useMessages(id: string | null): Message[] {
+  return useSyncExternalStore(chat.subscribeMessages, () => chat.getMessages(id));
 }
+
+if (import.meta.hot) import.meta.hot.dispose(() => chat.dispose());

@@ -184,6 +184,7 @@ export function createChatClient(deps: { platform: Platform }) {
   }
 
   async function bootstrap() {
+    disposed = false;
     await provisionWorkspace();
     connect();
     const saved = platform.storage.get(SESSION_KEY);
