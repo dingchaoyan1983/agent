@@ -38,6 +38,9 @@ describe("OAuth MCP initialization (fake services)", () => {
     expect(await oauth.accessToken("alice", "oauth-fake")).toBe("t1");
 
     const sdk = await createSdk({ isolatedHome: join(dir, "home"), providers: {} });
+    for (const root of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"]) {
+      expect(process.env[root]!.startsWith(join(dir, "home"))).toBe(true);
+    }
     try {
       await sdk.mcp.add({
         server: "oauth-fake",

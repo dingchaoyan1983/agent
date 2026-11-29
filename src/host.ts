@@ -16,6 +16,7 @@ export type HostOptions = {
 
 export async function createSdk(options: HostOptions = {}): Promise<Sdk> {
   if (options.isolatedHome) await isolate(options.isolatedHome, options.providers ?? {}, options.tools ?? []);
+  // The SDK resolves its global paths at import time, so it must load after the environment is set.
   const { OpenCode } = await import("@opencode/sdk");
   return OpenCode.create({
     log: {
@@ -50,9 +51,13 @@ async function isolate(home: string, providers: Record<string, unknown>, tools: 
       "",
     ].join("\n"),
   );
+  // Pin every root the SDK and its child tools read, so a value inherited from the parent process cannot escape the isolated home.
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   process.env.XDG_CONFIG_HOME = join(home, ".config");
+  process.env.XDG_DATA_HOME = join(home, ".local", "share");
+  process.env.XDG_CACHE_HOME = join(home, ".cache");
+  process.env.XDG_STATE_HOME = join(home, ".local", "state");
   process.env.APPDATA = join(home, "AppData", "Roaming");
   process.env.LOCALAPPDATA = join(home, "AppData", "Local");
 }
