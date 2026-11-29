@@ -22,10 +22,6 @@ const STREAMED = new Set([
 const sessionMissing = (err: unknown) =>
   (err as { name?: string })?.name?.includes("SessionNotFound") || String(err).includes("SessionNotFound");
 
-const isRunning = (session: { time: { busy?: number; idle?: number } }) =>
-  session.time.busy !== undefined && (session.time.idle === undefined || session.time.busy > session.time.idle);
-// shortcut: a crash that leaves busy without idle keeps the session at 409 until the SDK settles it; add a staleness threshold if that shows up.
-
 // Attachment bytes stay out of history; only names remain.
 const withoutAttachmentBytes = (message: unknown) => {
   const { files, ...rest } = message as { files?: { name?: string }[] };
@@ -124,14 +120,17 @@ export function createSessions(deps: {
     async list(userId: string, query: SessionQuery) {
       const directory = deps.directoryOf(userId);
       if (!directory) return { kind: "ok" as const, page: { data: [], cursor: {} } };
-      const page = await deps.host.sessions.list({ directory, ...query, parentID: null });
+      const [page, active] = await Promise.all([
+        deps.host.sessions.list({ directory, ...query, parentID: null }),
+        deps.host.sessions.active(),
+      ]);
       const data = page.data.map((s) => ({
         id: s.id,
         title: s.title || "未命名",
         createdAt: s.time.created,
         updatedAt: s.time.updated,
         archived: s.time.archived,
-        running: isRunning(s),
+        running: active.has(s.id),
       }));
       return { kind: "ok" as const, page: { data, cursor: page.cursor } };
     },
@@ -158,8 +157,14 @@ export function createSessions(deps: {
       void (async () => {
         const events = deps.host.events(local.signal)[Symbol.asyncIterator]();
         try {
-          const page = await deps.host.sessions.list({ directory, limit: 200 });
-          sse.send({ type: "session.running", data: { running: page.data.filter(isRunning).map((s) => s.id) } });
+          const [page, active] = await Promise.all([
+            deps.host.sessions.list({ directory, limit: 200 }),
+            deps.host.sessions.active(),
+          ]);
+          sse.send({
+            type: "session.running",
+            data: { running: page.data.filter((s) => active.has(s.id)).map((s) => s.id) },
+          });
           for (;;) {
             const { value: event, done } = await events.next();
             if (done) break;
@@ -181,7 +186,7 @@ export function createSessions(deps: {
     async remove(userId: string, sessionId: string) {
       const session = await owned(userId, sessionId);
       if (!session) return { kind: "done" as const };
-      if (runningSessions.has(sessionId) || isRunning(session)) return { kind: "busy" as const };
+      if (runningSessions.has(sessionId) || (await deps.host.sessions.active()).has(sessionId)) return { kind: "busy" as const };
       try {
         await deps.host.sessions.remove(sessionId);
       } catch (err) {

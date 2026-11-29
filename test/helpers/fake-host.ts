@@ -8,6 +8,7 @@ export type FakeHostOptions = {
   messages?: unknown[];
   message?: unknown;
   sessions?: unknown[];
+  active?: string[];
   session?: {
     id: string;
     title?: string;
@@ -74,6 +75,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
         log.sessionList.push(input);
         return { data: (options.sessions ?? []) as any[], cursor: {} };
       },
+      active: async () => new Set(options.active ?? []),
       get: async (sessionId) => {
         log.sessionGet.push(sessionId);
         if (options.session === "missing") {

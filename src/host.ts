@@ -92,6 +92,7 @@ export type Host = {
     prompt(input: { sessionId: string; text: string; files?: PromptFile[] }): Promise<void>;
     interrupt(sessionId: string): Promise<void>;
     list(input: { directory: string } & SessionQuery): Promise<SessionPage>;
+    active(): Promise<Set<string>>;
     get(sessionId: string): Promise<SessionSummary>;
     remove(sessionId: string): Promise<void>;
   };
@@ -144,6 +145,9 @@ export function adaptSdk(sdk: Sdk): Host {
       },
       async get(sessionId) {
         return (await sdk.session.get({ sessionID: sessionId })) as SessionSummary;
+      },
+      async active() {
+        return new Set(Object.keys(await sdk.session.active()));
       },
       async remove(sessionId) {
         await sdk.session.remove({ sessionID: sessionId });

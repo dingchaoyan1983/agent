@@ -54,6 +54,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
       remove: async (input: any) => {
         calls.sessionRemove.push(input);
       },
+      active: async () => ({ ses_1: { type: "running" } }),
       form: {
         reply: async (input: any) => {
           calls.reply.push(input);
@@ -221,5 +222,10 @@ describe("adaptSdk", () => {
     await host.sessions.remove("ses_1");
     expect(calls.sessionGet).toEqual([{ sessionID: "ses_1" }]);
     expect(calls.sessionRemove).toEqual([{ sessionID: "ses_1" }]);
+  });
+
+  it("reports the sessions the SDK has an active Run for", async () => {
+    const { host } = stub();
+    expect(await host.sessions.active()).toEqual(new Set(["ses_1"]));
   });
 });

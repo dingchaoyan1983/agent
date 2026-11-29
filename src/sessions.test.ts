@@ -359,6 +359,27 @@ describe("list", () => {
     expect(fake.log.sessionList).toEqual([{ directory: "/ws/alice", limit: 20, order: "desc", parentID: null }]);
   });
 
+  it("marks a session running only when the host reports an active Run", async () => {
+    const fake = createFakeHost({
+      sessions: [
+        // busy without idle is a crashed Run; the SDK no longer lists it as active.
+        { id: "ses_1", title: "僵尸", time: { created: 1, updated: 2, busy: 3 } },
+        { id: "ses_2", title: "活跃", time: { created: 3, updated: 4 } },
+      ],
+      active: ["ses_2"],
+    });
+    expect(await makeSessions(fake).list("alice", {})).toEqual({
+      kind: "ok",
+      page: {
+        data: [
+          { id: "ses_1", title: "僵尸", createdAt: 1, updatedAt: 2, archived: undefined, running: false },
+          { id: "ses_2", title: "活跃", createdAt: 3, updatedAt: 4, archived: undefined, running: true },
+        ],
+        cursor: {},
+      },
+    });
+  });
+
   it("returns an empty page without a Workspace, without querying the host", async () => {
     const fake = createFakeHost();
     const sessions = createSessions({
@@ -379,6 +400,7 @@ describe("events", () => {
       sessions: [
         { id: "ses_1", location: { directory: "/ws/alice" }, time: { created: 1, updated: 2, busy: 3, idle: 2 } },
       ],
+      active: ["ses_1"],
     });
     const sse = (await makeSessions(fake).events("alice"))!;
     const chunks: string[] = [];
@@ -454,24 +476,18 @@ describe("remove", () => {
     await collect(open.body);
   });
 
-  it("treats a session with a newer busy timestamp as running across restarts", async () => {
-    const fake = createFakeHost({
-      session: {
-        id: "ses_1",
-        location: { directory: "/ws/alice" },
-        time: { created: 1, updated: 2, busy: 3, idle: 2 },
-      },
-    });
+  it("refuses to delete a session the host still reports as active", async () => {
+    const fake = createFakeHost({ active: ["ses_1"] });
     expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "busy" });
     expect(fake.log.removes).toEqual([]);
   });
 
-  it("deletes a finished session whose busy timestamp is older", async () => {
+  it("deletes a session left busy by a crashed Run", async () => {
     const fake = createFakeHost({
       session: {
         id: "ses_1",
         location: { directory: "/ws/alice" },
-        time: { created: 1, updated: 3, busy: 2, idle: 3 },
+        time: { created: 1, updated: 2, busy: 3 },
       },
     });
     expect(await makeSessions(fake).remove("alice", "ses_1")).toEqual({ kind: "done" });
