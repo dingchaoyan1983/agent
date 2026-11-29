@@ -4,22 +4,30 @@ import { parseSse, type StreamEvent } from "./sse.ts";
 
 export class HttpError extends Error {
   readonly status: number;
+  readonly servers?: string[];
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, servers?: string[]) {
     super(message);
     this.status = status;
+    this.servers = servers;
   }
 }
 
 async function httpError(res: Response): Promise<HttpError> {
   const body: FailureBody = await res.json().catch(() => ({}));
-  return new HttpError(res.status, failureMessage(res.status, body));
+  return new HttpError(res.status, failureMessage(res.status, body), body.servers);
 }
 
 async function formError(res: Response): Promise<HttpError> {
   if (res.status === 401) return httpError(res);
   const body: FailureBody = await res.json().catch(() => ({}));
-  return new HttpError(res.status, body.error ?? `请求失败（${res.status}）`);
+  return new HttpError(res.status, body.error ?? `请求失败（${res.status}）`, body.servers);
+}
+
+export async function startOAuth(server: string): Promise<string> {
+  const res = await fetch(`/oauth/${encodeURIComponent(server)}/start`);
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()).authorizationUrl;
 }
 
 export async function provisionWorkspace(): Promise<void> {

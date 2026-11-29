@@ -63,9 +63,9 @@ export function createApp(deps: AppDeps) {
 
   router.get("/oauth/callback", async (ctx) => {
     try {
-      await deps.oauth.complete(String(ctx.query.state ?? ""), String(ctx.query.code ?? ""));
+      const { server } = await deps.oauth.complete(String(ctx.query.state ?? ""), String(ctx.query.code ?? ""));
       ctx.type = "html";
-      ctx.body = "<p>授权完成，可以关闭此页面。</p>";
+      ctx.body = `<!doctype html><meta charset="utf-8"><p>授权完成，可以关闭此页面。</p><script>window.opener?.postMessage({ type: "oauth-complete", server: ${JSON.stringify(server).replace(/</g, "\\u003c")} }, "*");</script>`;
     } catch (err) {
       console.error("oauth callback failed:", err);
       ctx.status = 400;

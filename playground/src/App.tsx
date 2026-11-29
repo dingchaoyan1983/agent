@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { FormCard } from "./FormCard.tsx";
-import { HttpError, attachmentUrl, type SessionSummary } from "./core/api.ts";
+import { HttpError, attachmentUrl, startOAuth, type SessionSummary } from "./core/api.ts";
 import { type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
@@ -26,6 +26,7 @@ export function App() {
   const [pending, setPending] = useState<OutgoingAttachment[]>([]);
   const [preview, setPreview] = useState<{ name: string; url: string; downloadUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [authorizing, setAuthorizing] = useState<string[]>([]);
   const [following, setFollowing] = useState(true);
 
   const followingRef = useRef(true);
@@ -34,9 +35,18 @@ export function App() {
 
   const showError = (err: unknown) => {
     setError(errorText(err));
+    if (err instanceof HttpError && err.status === 428 && err.servers?.length) setAuthorizing(err.servers);
     if (err instanceof HttpError && err.status === 401) {
       chat.dispose();
       setReady(false);
+    }
+  };
+
+  const authorize = async (server: string) => {
+    try {
+      window.open(await startOAuth(server), "_blank");
+    } catch (err) {
+      showError(err);
     }
   };
 
@@ -49,6 +59,16 @@ export function App() {
         showError(err);
       }
     })();
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; server?: string } | null;
+      if (data?.type !== "oauth-complete" || !data.server) return;
+      setAuthorizing((prev) => prev.filter((server) => server !== data.server));
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
   }, []);
 
   useEffect(() => {
@@ -87,6 +107,7 @@ export function App() {
     setInput("");
     setPending([]);
     setError(null);
+    setAuthorizing([]);
     setFollowing(true);
     followingRef.current = true;
     try {
@@ -279,6 +300,16 @@ export function App() {
         <button className="jump" onClick={jumpToLatest}>
           回到最新
         </button>
+      )}
+      {authorizing.length > 0 && (
+        <p className="notice">
+          需要授权：
+          {authorizing.map((server) => (
+            <button key={server} type="button" onClick={() => authorize(server)}>
+              {server}
+            </button>
+          ))}
+        </p>
       )}
       {error && <p role="alert">{error}</p>}
       {pending.length > 0 && (

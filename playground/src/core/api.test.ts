@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm, sendMessage } from "./api.ts";
+import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm, sendMessage, startOAuth } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -172,5 +172,31 @@ describe("deleteSession", () => {
   it("explains a host failure", async () => {
     vi.stubGlobal("fetch", async () => Response.json({ error: "delete failed" }, { status: 502 }));
     await expect(deleteSession("ses_1")).rejects.toThrow("删除失败，请稍后重试");
+  });
+});
+
+describe("startOAuth", () => {
+  it("returns the authorization URL from the gateway", async () => {
+    let requested = "";
+    vi.stubGlobal("fetch", async (url: string) => {
+      requested = url;
+      return Response.json({ authorizationUrl: "https://auth.example/authorize?x=1" });
+    });
+    await expect(startOAuth("figma")).resolves.toBe("https://auth.example/authorize?x=1");
+    expect(requested).toBe("/oauth/figma/start");
+  });
+});
+
+describe("authorization failures", () => {
+  it("keeps the servers that need authorization on the error", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: "authorization required", servers: ["figma"] }, { status: 428 }),
+    );
+    const err = await sendMessage("ses_1", { text: "hi", attachments: [] }, new AbortController().signal, () => {}).catch(
+      (error: unknown) => error,
+    );
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).status).toBe(428);
+    expect((err as HttpError).servers).toEqual(["figma"]);
   });
 });

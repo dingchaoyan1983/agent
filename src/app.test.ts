@@ -88,6 +88,16 @@ describe("routes", () => {
     });
   });
 
+  it("notifies the opener when an OAuth callback completes", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const res = await fetch(`${base}/oauth/callback?state=s&code=c`);
+      expect(res.status).toBe(200);
+      const body = await res.text();
+      expect(body).toContain("oauth-complete");
+      expect(body).toContain('"secure"');
+    });
+  });
+
   it("provisions the workspace for the authenticated user", async () => {
     await withServer(createApp(deps()), async (base) => {
       const res = await fetch(`${base}/workspace`, { method: "POST", headers: { cookie: "admin-token=good" } });
