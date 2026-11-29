@@ -9,6 +9,10 @@ export function useChat(): ChatState {
   return useSyncExternalStore(chat.subscribe, chat.getSnapshot);
 }
 
+export function useRunning(): Set<string> {
+  return useSyncExternalStore(chat.subscribe, () => chat.getSnapshot().running);
+}
+
 export function useMessages(id: string | null): Message[] {
   return useSyncExternalStore(chat.subscribeMessages, () => chat.getMessages(id));
 }

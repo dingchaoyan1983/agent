@@ -16,7 +16,7 @@ const NEAR_BOTTOM_PX = 40;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function App() {
-  const { sessions, sessionsCursor, sessionId, running } = useChat();
+  const { sessions, sessionsCursor, sessionId } = useChat();
   const messages = useMessages(sessionId);
   const older = chat.getOlder(sessionId);
 
@@ -254,7 +254,7 @@ export function App() {
             </div>
           ) : (
             <div key={i} className="agent">
-              <ReplyBody parts={m.reply.parts} running={running} liveSubagentIds={liveSubagentIds} />
+              <ReplyBody parts={m.reply.parts} liveSubagentIds={liveSubagentIds} />
               {STATUS_LABEL[m.reply.status] && <em>（{STATUS_LABEL[m.reply.status]}）</em>}
               {m.reply.forms.map((f) => (
                 <FormCard
