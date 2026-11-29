@@ -289,7 +289,7 @@ export function App() {
               <i className="dot" />
               {m.name}
               <small>{MCP_STATUS[m.status] ?? m.status}</small>
-              {m.oauth && !m.authorized && (
+              {m.oauth && (
                 authAttempts[m.name]?.mode === "code" ? (
                   <form
                     onSubmit={(e) => {
@@ -306,7 +306,7 @@ export function App() {
                   </form>
                 ) : (
                   <button type="button" onClick={() => startAuth(m.name)}>
-                    授权
+                    {m.authorized ? "重新授权" : "授权"}
                   </button>
                 )
               )}
