@@ -65,6 +65,11 @@ export function createForms(deps: { host: Pick<Host, "forms"> }) {
       for (const [id, entry] of pending) if (entry.sessionId === sessionId) pending.delete(id);
     },
 
+    // The SDK's own Form registry survives gateway writes and restarts, unlike the in-memory copy above.
+    pending(sessionId: string): Promise<unknown[]> {
+      return deps.host.forms.list(sessionId);
+    },
+
     async reply(userId: string, sessionId: string, formId: string, answer: unknown): Promise<FormResult> {
       const entry = owned(userId, sessionId, formId);
       if (!entry) return { kind: "not-found" };

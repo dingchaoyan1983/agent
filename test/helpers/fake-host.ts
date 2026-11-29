@@ -7,6 +7,7 @@ export type FakeHostOptions = {
   failForms?: boolean;
   messages?: unknown[];
   message?: unknown;
+  forms?: unknown[];
   sessions?: unknown[];
   active?: string[];
   session?: {
@@ -25,6 +26,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     interrupts: [] as string[],
     replies: [] as unknown[],
     cancels: [] as unknown[],
+    formsList: [] as string[],
     connects: [] as unknown[],
     messageQueries: [] as unknown[],
     messageGets: [] as unknown[],
@@ -95,6 +97,10 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       },
     },
     forms: {
+      list: async (sessionId) => {
+        log.formsList.push(sessionId);
+        return options.forms ?? [];
+      },
       reply: async (input) => {
         failForms();
         log.replies.push(input);

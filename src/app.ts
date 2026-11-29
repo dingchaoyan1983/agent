@@ -40,7 +40,7 @@ export type AppDeps = {
   workspaces: Pick<ReturnType<typeof createWorkspaces>, "provision">;
   oauth: Pick<ReturnType<typeof createOAuth>, "start" | "complete">;
   sessions: ReturnType<typeof createSessions>;
-  forms: Pick<Forms, "reply" | "cancel">;
+  forms: Pick<Forms, "reply" | "cancel" | "pending">;
   limits: AttachmentLimits;
 };
 
@@ -179,10 +179,11 @@ export function createApp(deps: AppDeps) {
     const order = ctx.query.order === "asc" || ctx.query.order === "desc" ? ctx.query.order : undefined;
     // shortcut: the SDK filters unknown types to an empty page; validate against MessageType if a bad filter ever needs a 400.
     const type = typeof ctx.query.type === "string" ? (ctx.query.type as MessageType) : undefined;
+    const cursor = typeof ctx.query.cursor === "string" ? ctx.query.cursor : undefined;
     const result = await deps.sessions.history(ctx.state.userId, ctx.params.id, {
       limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 200) : undefined,
       order,
-      cursor: typeof ctx.query.cursor === "string" ? ctx.query.cursor : undefined,
+      cursor,
       type,
     });
     if (result.kind === "not-found") {
@@ -190,7 +191,8 @@ export function createApp(deps: AppDeps) {
       ctx.body = { error: "not found" };
       return;
     }
-    ctx.body = result.page;
+    // A pending Form is not in the message history, so the first page carries it for the client to render after a reload.
+    ctx.body = cursor ? result.page : { ...result.page, forms: await deps.forms.pending(ctx.params.id) };
   });
 
   const attachmentOf = async (ctx: Context) => {

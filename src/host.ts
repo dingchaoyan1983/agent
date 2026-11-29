@@ -97,6 +97,7 @@ export type Host = {
     remove(sessionId: string): Promise<void>;
   };
   forms: {
+    list(sessionId: string): Promise<unknown[]>;
     reply(input: { sessionId: string; formId: string; answer: Record<string, unknown> }): Promise<void>;
     cancel(input: { sessionId: string; formId: string; message?: string }): Promise<void>;
   };
@@ -110,6 +111,7 @@ export type Host = {
 
 // `session.form` is not in the SDK's public types (2.4.1); re-check this cast and the E2E suite on every SDK upgrade.
 type SdkFormApi = {
+  list(input: { sessionID: string }): Promise<unknown[]>;
   reply(input: { sessionID: string; formID: string; answer: Record<string, unknown> }): Promise<unknown>;
   cancel(input: { sessionID: string; formID: string; message?: string }): Promise<unknown>;
 };
@@ -155,6 +157,7 @@ export function adaptSdk(sdk: Sdk): Host {
     },
 
     forms: {
+      list: (sessionId) => form().list({ sessionID: sessionId }),
       async reply({ sessionId, formId, answer }) {
         await form().reply({ sessionID: sessionId, formID: formId, answer });
       },

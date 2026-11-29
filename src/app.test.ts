@@ -28,6 +28,7 @@ const recording = (calls: unknown[]) => async (...args: unknown[]): Promise<Form
 const formsStub = (over: Record<string, unknown> = {}) => ({
   reply: async (): Promise<FormResult> => ({ kind: "ok" }),
   cancel: async (): Promise<FormResult> => ({ kind: "ok" }),
+  pending: async (): Promise<unknown[]> => [],
   ...over,
 });
 
@@ -192,7 +193,20 @@ describe("routes", () => {
         headers: { cookie: "admin-token=good" },
       });
       expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ data: [{ type: "user", text: "hi" }], cursor: {} });
+      expect(await res.json()).toEqual({ data: [{ type: "user", text: "hi" }], cursor: {}, forms: [] });
+    });
+  });
+
+  it("adds the pending Forms to the first page, not to an older one", async () => {
+    const pending = [{ id: "frm_1", title: "Questions", fields: [] }];
+    const forms = formsStub({ pending: async () => pending });
+    await withServer(createApp(deps({ forms } as any)), async (base) => {
+      const first = await (await fetch(`${base}/sessions/ses_1/messages`, { headers: { cookie: "admin-token=good" } })).json();
+      expect(first.forms).toEqual(pending);
+      const older = await (
+        await fetch(`${base}/sessions/ses_1/messages?cursor=p2`, { headers: { cookie: "admin-token=good" } })
+      ).json();
+      expect(older.forms).toBeUndefined();
     });
   });
 

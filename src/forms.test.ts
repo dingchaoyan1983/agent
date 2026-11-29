@@ -69,6 +69,12 @@ const setup = (options: FakeHostOptions = {}) => {
 };
 
 describe("createForms", () => {
+  it("reads the pending Forms from the host, which outlive this module's copy", async () => {
+    const pending = [{ id: "frm_1", title: "Questions", fields: [] }];
+    const { log, forms } = setup({ forms: pending });
+    expect(await forms.pending("ses_1")).toEqual(pending);
+    expect(log.formsList).toEqual(["ses_1"]);
+  });
   it("replies to a pending Form and forwards the validated answer to the host", async () => {
     const { log, forms } = setup();
     forms.observe(formCreated(), run);

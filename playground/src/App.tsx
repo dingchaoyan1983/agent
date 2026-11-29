@@ -251,6 +251,8 @@ export function App() {
   const loadSession = async (id: string) => {
     const page = await history(id, { limit: PAGE, order: "desc" });
     store.load(id, page.data, cursorAfter(page.data, PAGE, page.cursor.previous));
+    const forms = page.forms;
+    if (forms?.length) store.apply(id, (m) => updateLastAgent(m, (r) => ({ ...r, forms })));
   };
 
   const openSession = async (id: string) => {

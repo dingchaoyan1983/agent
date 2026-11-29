@@ -1,4 +1,5 @@
 import { failureMessage, type FailureBody } from "./errors.ts";
+import type { PendingForm } from "./reply.ts";
 import { parseSse, type StreamEvent } from "./sse.ts";
 
 export class HttpError extends Error {
@@ -87,7 +88,12 @@ export async function cancelForm(sessionId: string, formId: string): Promise<voi
   if (!res.ok) throw await formError(res);
 }
 
-export type HistoryPage = { data: unknown[]; cursor: { previous?: string; next?: string } };
+export type HistoryPage = {
+  data: unknown[];
+  cursor: { previous?: string; next?: string };
+  // Only the first page carries the Session's pending Forms.
+  forms?: PendingForm[];
+};
 
 export async function history(
   sessionId: string,
