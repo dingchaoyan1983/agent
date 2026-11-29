@@ -25,7 +25,7 @@ const setup = (
       return o.tokens && name in o.tokens ? o.tokens[name] : `tok-${name}`;
     },
   };
-  return { fake, tokenCalls, mcp: createMcpAccess({ host: fake.host, store: store as any, oauth: oauth as any }) };
+  return { fake, tokenCalls, mcp: createMcpAccess({ host: fake.host, store: store as any, oauth: oauth as any, directoryOf: () => "/ws/alice" }) };
 };
 
 const prepare = (s: ReturnType<typeof setup>) => s.mcp.prepare("alice", "/ws/alice");
@@ -85,7 +85,33 @@ describe("createMcpAccess.prepare", () => {
           throw new Error("token endpoint down");
         },
       } as any,
+      directoryOf: () => "/ws/alice",
     });
     await expect(mcp.prepare("alice", "/ws/alice")).rejects.toThrow("token endpoint down");
+  });
+});
+
+describe("createMcpAccess.list", () => {
+  it("combines the registered servers, runtime status and credential", async () => {
+    const fake = createFakeHost({ mcpList: [{ name: "a", status: "connected" }] });
+    const mcp = createMcpAccess({
+      host: fake.host,
+      store: {
+        listMcpServers: () => [
+          { name: "a", url: "http://a", oauth: null },
+          { name: "b", url: "http://b", oauth: {} },
+          { name: "c", url: "http://c", oauth: {} },
+        ],
+        getCredential: (userId: string, server: string) => (server === "b" ? "cipher" : undefined),
+      } as any,
+      oauth: { accessToken: async () => null } as any,
+      directoryOf: () => "/ws/alice",
+    });
+
+    expect(await mcp.list("alice")).toEqual([
+      { name: "a", url: "http://a", oauth: false, authorized: true, status: "connected" },
+      { name: "b", url: "http://b", oauth: true, authorized: true, status: "idle" },
+      { name: "c", url: "http://c", oauth: true, authorized: false, status: "idle" },
+    ]);
   });
 });

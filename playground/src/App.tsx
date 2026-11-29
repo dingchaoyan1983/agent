@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { FormCard } from "./FormCard.tsx";
-import { HttpError, attachmentUrl, startOAuth, type SessionSummary } from "./core/api.ts";
+import { HttpError, attachmentUrl, listMcp, startOAuth, type McpStatus, type SessionSummary } from "./core/api.ts";
 import { type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
@@ -11,6 +11,13 @@ import { setAdminToken } from "./setAdminToken.ts";
 import { chat, useChat, useMessages } from "./useChat.ts";
 
 const STATUS_LABEL: Partial<Record<ReplyStatus, string>> = { failed: "失败", interrupted: "已停止" };
+const MCP_STATUS: Record<string, string> = {
+  connected: "已连接",
+  needs_auth: "需授权",
+  failed: "失败",
+  idle: "未连接",
+  pending: "连接中",
+};
 const NEAR_BOTTOM_PX = 40;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -27,6 +34,7 @@ export function App() {
   const [preview, setPreview] = useState<{ name: string; url: string; downloadUrl: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authorizing, setAuthorizing] = useState<string[]>([]);
+  const [mcps, setMcps] = useState<McpStatus[]>([]);
   const [following, setFollowing] = useState(true);
 
   const followingRef = useRef(true);
@@ -39,6 +47,14 @@ export function App() {
     if (err instanceof HttpError && err.status === 401) {
       chat.dispose();
       setReady(false);
+    }
+  };
+
+  const refreshMcp = async () => {
+    try {
+      setMcps(await listMcp());
+    } catch {
+      // The MCP panel is optional; an unreachable status endpoint must not block the chat.
     }
   };
 
@@ -62,10 +78,16 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!ready) return;
+    void refreshMcp();
+  }, [ready]);
+
+  useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: string; server?: string } | null;
       if (data?.type !== "oauth-complete" || !data.server) return;
       setAuthorizing((prev) => prev.filter((server) => server !== data.server));
+      void refreshMcp();
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -123,6 +145,8 @@ export function App() {
         setInput(text);
         setPending(attachments);
       }
+    } finally {
+      void refreshMcp();
     }
   };
 
@@ -236,6 +260,22 @@ export function App() {
         <h1>bv-agent playground</h1>
         <button onClick={newSession}>新建会话</button>
       </header>
+      {mcps.length > 0 && (
+        <section className="mcp" aria-label="MCP">
+          {mcps.map((m) => (
+            <span key={m.name} className={`mcp-item ${m.status}`} title={m.url}>
+              <i className="dot" />
+              {m.name}
+              <small>{MCP_STATUS[m.status] ?? m.status}</small>
+              {m.oauth && !m.authorized && (
+                <button type="button" onClick={() => authorize(m.name)}>
+                  授权
+                </button>
+              )}
+            </span>
+          ))}
+        </section>
+      )}
       <section className="transcript" ref={transcript} onScroll={(e) => onScroll(e.currentTarget)}>
         {older && (
           <button onClick={loadEarlier} disabled={runningHere}>

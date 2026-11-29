@@ -66,7 +66,12 @@ export async function startE2eApp() {
   const oauth = createOAuth({ store, key: randomBytes(32), redirectUri: "http://localhost/cb" });
   const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
   const forms = createForms({ host });
-  const mcp = createMcpAccess({ host, store, oauth });
+  const mcp = createMcpAccess({
+    host,
+    store,
+    oauth,
+    directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
+  });
   const sessions = createSessions({
     host,
     mcp,
@@ -78,6 +83,7 @@ export async function startE2eApp() {
     verify: async (token) => (token.startsWith("good-") ? { userId: token.slice("good-".length) } : null),
     workspaces,
     oauth,
+    mcp,
     sessions,
     forms,
     limits: { maxBytes: 5 * 1024 * 1024, maxCount: 4 },

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireUser, type Verify } from "./auth.ts";
 import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFiles, type AttachmentLimits } from "./attachments.ts";
 import type { Forms, FormResult } from "./forms.ts";
+import type { McpAccess } from "./mcp.ts";
 import type { MessageType } from "./host.ts";
 import type { createOAuth } from "./oauth.ts";
 import type { createSessions } from "./sessions.ts";
@@ -39,6 +40,7 @@ export type AppDeps = {
   verify: Verify;
   workspaces: Pick<ReturnType<typeof createWorkspaces>, "provision">;
   oauth: Pick<ReturnType<typeof createOAuth>, "start" | "complete">;
+  mcp: Pick<McpAccess, "list">;
   sessions: ReturnType<typeof createSessions>;
   forms: Pick<Forms, "reply" | "cancel" | "pending">;
   limits: AttachmentLimits;
@@ -55,6 +57,10 @@ export function createApp(deps: AppDeps) {
 
   router.post("/workspace", auth, async (ctx) => {
     ctx.body = await deps.workspaces.provision(ctx.state.userId);
+  });
+
+  router.get("/mcp", auth, async (ctx) => {
+    ctx.body = { data: await deps.mcp.list(ctx.state.userId) };
   });
 
   router.get("/oauth/:server/start", auth, (ctx) => {

@@ -30,6 +30,20 @@ export async function startOAuth(server: string): Promise<string> {
   return (await res.json()).authorizationUrl;
 }
 
+export type McpStatus = {
+  name: string;
+  url: string;
+  oauth: boolean;
+  authorized: boolean;
+  status: string;
+};
+
+export async function listMcp(): Promise<McpStatus[]> {
+  const res = await fetch("/mcp");
+  if (!res.ok) throw await httpError(res);
+  return (await res.json()).data;
+}
+
 export async function provisionWorkspace(): Promise<void> {
   const res = await fetch("/workspace", { method: "POST" });
   if (!res.ok) throw await httpError(res);

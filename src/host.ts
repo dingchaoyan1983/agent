@@ -105,7 +105,10 @@ export type Host = {
     list(input: { sessionId: string } & MessageQuery): Promise<MessagePage>;
     get(input: { sessionId: string; messageId: string }): Promise<unknown>;
   };
-  mcp: { connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome> };
+  mcp: {
+    connect(input: { directory: string; server: string; url: string; token: string }): Promise<McpOutcome>;
+    list(directory: string): Promise<{ name: string; status: string }[]>;
+  };
   close(): Promise<void>;
 };
 
@@ -197,6 +200,10 @@ export function adaptSdk(sdk: Sdk): Host {
           console.error(`mcp ${server} failed to connect:`, err);
           return "unavailable";
         }
+      },
+      async list(directory) {
+        const { data } = await sdk.mcp.list({ location: { directory } });
+        return data.map((entry) => ({ name: entry.name, status: entry.status.status }));
       },
     },
 

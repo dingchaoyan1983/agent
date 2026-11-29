@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, deleteSession, history, HttpError, interrupt, listSessions, readEvents, replyForm, sendMessage, startOAuth } from "./api.ts";
+import { cancelForm, deleteSession, history, HttpError, interrupt, listMcp, listSessions, readEvents, replyForm, sendMessage, startOAuth } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -198,5 +198,16 @@ describe("authorization failures", () => {
     expect(err).toBeInstanceOf(HttpError);
     expect((err as HttpError).status).toBe(428);
     expect((err as HttpError).servers).toEqual(["figma"]);
+  });
+});
+
+describe("listMcp", () => {
+  it("returns the MCP status list", async () => {
+    const entry = { name: "a", url: "http://a", oauth: true, authorized: false, status: "idle" };
+    vi.stubGlobal("fetch", async (url: string) => {
+      expect(url).toBe("/mcp");
+      return Response.json({ data: [entry] });
+    });
+    await expect(listMcp()).resolves.toEqual([entry]);
   });
 });

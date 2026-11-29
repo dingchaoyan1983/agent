@@ -35,7 +35,12 @@ const workspaces = createWorkspaces({
   skillsDir: "skills",
 });
 const forms = createForms({ host });
-const mcp = createMcpAccess({ host, store, oauth });
+const mcp = createMcpAccess({
+  host,
+  store,
+  oauth,
+  directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
+});
 const sessions = createSessions({
   host,
   mcp,
@@ -48,6 +53,7 @@ const app = createApp({
   verify: createVerifier(config.BACKEND_ME_URL),
   workspaces,
   oauth,
+  mcp,
   sessions,
   forms,
   limits: attachmentLimits(config),

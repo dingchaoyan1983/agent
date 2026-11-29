@@ -79,7 +79,7 @@ describe("MCP access against the real SDK", () => {
       await mkdir(directory, { recursive: true });
       await writeFile(join(directory, "opencode.jsonc"), JSON.stringify(buildWorkspaceConfig([])));
       try {
-        return await createMcpAccess({ host, store, oauth }).prepare("alice", directory);
+        return await createMcpAccess({ host, store, oauth, directoryOf: () => directory }).prepare("alice", directory);
       } finally {
         store.close();
       }

@@ -41,6 +41,7 @@ const deps = (over: Partial<Parameters<typeof createApp>[0]> = {}) =>
       complete: async () => ({ userId: "alice", server: "secure" }),
       accessToken: async () => "AT",
     },
+    mcp: { list: async () => [] },
     sessions: sessionsStub(),
     forms: formsStub(),
     limits: { maxBytes: 16, maxCount: 2 },
@@ -102,6 +103,15 @@ describe("routes", () => {
     await withServer(createApp(deps()), async (base) => {
       const res = await fetch(`${base}/workspace`, { method: "POST", headers: { cookie: "admin-token=good" } });
       expect(await res.json()).toEqual({ directory: "/ws/alice" });
+    });
+  });
+
+  it("returns the MCP status for the signed-in user", async () => {
+    const entry = { name: "a", url: "http://a", oauth: true, authorized: false, status: "idle" };
+    const mcp = { list: async () => [entry] };
+    await withServer(createApp(deps({ mcp } as any)), async (base) => {
+      const res = await fetch(`${base}/mcp`, { headers: { cookie: "admin-token=good" } });
+      expect(await res.json()).toEqual({ data: [entry] });
     });
   });
 

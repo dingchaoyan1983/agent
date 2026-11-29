@@ -4,6 +4,7 @@ import type { Host, HostEvent, McpOutcome } from "../../src/host.ts";
 // concurrent subscribers here compete for events. Emit one terminal event per Run a test starts.
 export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
+  mcpList?: { name: string; status: string }[];
   failForms?: boolean;
   messages?: unknown[];
   message?: unknown;
@@ -115,6 +116,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
         log.connects.push(input);
         return options.mcp?.[input.server] ?? "connected";
       },
+      list: async () => options.mcpList ?? [],
     },
     messages: {
       list: async (input) => {

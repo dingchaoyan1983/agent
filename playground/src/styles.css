@@ -164,3 +164,41 @@ form input {
 .sessions small {
   color: #666;
 }
+
+.mcp {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 16px;
+  border-bottom: 1px solid #ddd;
+  font-size: 12px;
+}
+
+.mcp-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-item .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #999;
+}
+
+.mcp-item.connected .dot {
+  background: #2e9e44;
+}
+
+.mcp-item.needs_auth .dot {
+  background: #d97706;
+}
+
+.mcp-item.failed .dot {
+  background: #dc2626;
+}
+
+.mcp-item small {
+  color: #666;
+}
