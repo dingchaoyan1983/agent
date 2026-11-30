@@ -1,12 +1,13 @@
 FROM swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/node:24-alpine AS deps
 
-ARG PNPM_VERSION=12.23.0
+ARG PNPM_VERSION=8.15.9
 RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 RUN pnpm config set registry https://registry.npmmirror.com
 
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY patches ./patches
 RUN pnpm install --frozen-lockfile --prod
 
 FROM swr.cn-north-4.myhuaweicloud.com/ddn-k8s/docker.io/library/node:24-alpine
