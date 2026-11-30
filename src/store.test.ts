@@ -30,6 +30,22 @@ describe("store", () => {
     store.close();
   });
 
+  it("keeps personal MCP servers and disable flags per user", () => {
+    const store = openStore(":memory:");
+    store.addUserMcpServer("alice", { name: "mine", config: { type: "remote", url: "http://a" } });
+    store.addUserMcpServer("bob", { name: "mine", config: { type: "remote", url: "http://b" } });
+    store.setMcpDisabled("alice", "mine", true);
+
+    expect(store.listUserMcpServers("alice").map((server) => server.config.url)).toEqual(["http://a"]);
+    expect(store.listUserMcpServers("bob").map((server) => server.config.url)).toEqual(["http://b"]);
+    expect(store.listMcpDisabled("alice")).toEqual(new Set(["mine"]));
+    expect(store.listMcpDisabled("bob")).toEqual(new Set());
+
+    store.removeUserMcpServer("alice", "mine");
+    expect(store.listUserMcpServers("alice")).toEqual([]);
+    store.close();
+  });
+
   it("drops legacy sessions and workspaces tables on open", () => {
     const path = join(tmpdir(), `bv-store-${randomUUID()}.db`);
     const legacy = new DatabaseSync(path);

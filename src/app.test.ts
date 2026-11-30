@@ -42,6 +42,9 @@ const deps = (over: Partial<Parameters<typeof createApp>[0]> = {}) =>
       authorizeStatus: async () => ({ status: "pending" }),
       authorizeComplete: async () => true,
       authorizeCancel: async () => {},
+      add: async () => "ok" as const,
+      remove: async () => true,
+      setDisabled: async () => true,
     },
     sessions: sessionsStub(),
     forms: formsStub(),
@@ -98,7 +101,16 @@ describe("routes", () => {
   });
 
   it("returns the MCP status for the signed-in user", async () => {
-    const entry = { name: "a", url: "http://a", oauth: true, authorized: false, status: "idle" };
+    const entry = {
+      name: "a",
+      url: "http://a",
+      oauth: true,
+      authorized: false,
+      disabled: false,
+      configDisabled: false,
+      personal: false,
+      status: "idle",
+    };
     const mcp = { list: async () => [entry] };
     await withServer(createApp(deps({ mcp } as any)), async (base) => {
       const res = await fetch(`${base}/mcp`, { headers: { cookie: "admin-token=good" } });
@@ -119,6 +131,37 @@ describe("routes", () => {
         instructions: "",
         mode: "auto",
       });
+    });
+  });
+
+  it("adds a personal MCP server", async () => {
+    const calls: unknown[] = [];
+    const mcp = {
+      list: async () => [],
+      add: async (userId: string, input: unknown) => {
+        calls.push({ userId, input });
+        return "ok" as const;
+      },
+    };
+    await withServer(createApp(deps({ mcp } as any)), async (base) => {
+      const res = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { cookie: "admin-token=good", "content-type": "application/json" },
+        body: JSON.stringify({ name: "mine", url: "http://a" }),
+      });
+      expect(res.status).toBe(201);
+      expect(calls).toEqual([{ userId: "alice", input: { name: "mine", url: "http://a", oauth: true } }]);
+    });
+  });
+
+  it("does not delete a global MCP server", async () => {
+    const mcp = { remove: async () => false };
+    await withServer(createApp(deps({ mcp } as any)), async (base) => {
+      const res = await fetch(`${base}/mcp/global`, {
+        method: "DELETE",
+        headers: { cookie: "admin-token=good" },
+      });
+      expect(res.status).toBe(404);
     });
   });
 

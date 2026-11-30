@@ -1,20 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { createFakeHost } from "../test/helpers/fake-host.ts";
-import { createMcpAccess } from "./mcp.ts";
+import { createMcpAccess, type McpAccess } from "./mcp.ts";
+import type { McpServer } from "./store.ts";
 
-const server = (name = "a", url = "http://a") => ({
+const server = (name = "a", url = "http://a"): McpServer => ({
   name,
-  config: { type: "remote" as const, url },
+  config: { type: "remote", url },
 });
+
+type StoreStub = Parameters<typeof createMcpAccess>[0]["store"];
+
+const storeStub = (over: Partial<StoreStub> = {}): StoreStub => ({
+  listMcpServers: () => [],
+  listUserMcpServers: () => [],
+  addUserMcpServer: () => {},
+  removeUserMcpServer: () => {},
+  setMcpDisabled: () => {},
+  listMcpDisabled: () => new Set<string>(),
+  ...over,
+});
+
+const make = (fake: ReturnType<typeof createFakeHost>, store: StoreStub): McpAccess =>
+  createMcpAccess({ host: fake.host, store, directoryOf: () => "/ws" });
 
 describe("createMcpAccess", () => {
   it("adds and connects every server without blocking", async () => {
     const fake = createFakeHost();
-    const mcp = createMcpAccess({
-      host: fake.host,
-      store: { listMcpServers: () => [server()] },
-      directoryOf: () => "/ws",
-    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
 
     await mcp.prepare("alice", "/ws");
 
@@ -26,14 +38,115 @@ describe("createMcpAccess", () => {
 
   it("keeps going when one server fails to connect", async () => {
     const fake = createFakeHost({ mcp: { a: "unavailable" } });
-    const mcp = createMcpAccess({
-      host: fake.host,
-      store: { listMcpServers: () => [server("a"), server("b", "http://b")] },
-      directoryOf: () => "/ws",
-    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server("a"), server("b", "http://b")] }));
 
     await expect(mcp.prepare("alice", "/ws")).resolves.toBeUndefined();
     expect(fake.log.connects.map((call: any) => call.server)).toEqual(["a", "b"]);
+  });
+
+  it("disconnects a server disabled by this user and skips it on prepare", async () => {
+    const fake = createFakeHost();
+    const mcp = make(
+      fake,
+      storeStub({
+        listMcpServers: () => [server()],
+        listMcpDisabled: () => new Set(["a"]),
+      }),
+    );
+
+    await mcp.prepare("alice", "/ws");
+
+    expect(fake.log.mcpAdds).toEqual([]);
+    expect(fake.log.connects).toEqual([]);
+    expect(fake.log.disconnects).toEqual([{ directory: "/ws", server: "a" }]);
+  });
+
+  it("merges a personal MCP over the global one", async () => {
+    const fake = createFakeHost();
+    const mcp = make(
+      fake,
+      storeStub({
+        listMcpServers: () => [server("a", "http://global")],
+        listUserMcpServers: () => [server("a", "http://personal"), server("mine", "http://mine")],
+      }),
+    );
+
+    const list = await mcp.list("alice");
+    expect(list.find((entry) => entry.name === "a")).toMatchObject({
+      url: "http://personal",
+      personal: true,
+    });
+    expect(list.find((entry) => entry.name === "mine")).toMatchObject({ personal: true });
+  });
+
+  it("reports disabled and toggles it per user", async () => {
+    const calls: { userId: string; name: string; disabled: boolean }[] = [];
+    const fake = createFakeHost();
+    const mcp = make(
+      fake,
+      storeStub({
+        listMcpServers: () => [server()],
+        setMcpDisabled: (userId: string, name: string, disabled: boolean) => {
+          calls.push({ userId, name, disabled });
+        },
+        listMcpDisabled: (userId: string) => new Set(userId === "alice" ? ["a"] : []),
+      }),
+    );
+
+    expect((await mcp.list("alice"))[0]).toMatchObject({ disabled: true });
+    expect((await mcp.list("bob"))[0]).toMatchObject({ disabled: false });
+
+    await mcp.setDisabled("alice", "a", false);
+    expect(calls).toEqual([{ userId: "alice", name: "a", disabled: false }]);
+    expect(fake.log.mcpAdds).toHaveLength(1);
+
+    await mcp.setDisabled("alice", "a", true);
+    expect(fake.log.disconnects).toEqual([{ directory: "/ws", server: "a" }]);
+  });
+
+  it("adds a personal MCP and rejects duplicates and invalid input", async () => {
+    const fake = createFakeHost();
+    const added: unknown[] = [];
+    let existing: McpServer[] = [];
+    const mcp = make(
+      fake,
+      storeStub({
+        listUserMcpServers: () => existing,
+        addUserMcpServer: (userId: string, value: unknown) => {
+          added.push({ userId, value });
+        },
+      }),
+    );
+
+    expect(await mcp.add("alice", { name: "Bad Name", url: "http://a", oauth: true })).toBe("invalid");
+    expect(await mcp.add("alice", { name: "mine", url: "ftp://a", oauth: true })).toBe("invalid");
+    expect(await mcp.add("alice", { name: "mine", url: "http://a", oauth: true })).toBe("ok");
+    expect(added).toHaveLength(1);
+    expect(fake.log.mcpAdds).toHaveLength(1);
+    expect(fake.log.connects).toHaveLength(1);
+
+    existing = [server("mine")];
+    expect(await mcp.add("alice", { name: "mine", url: "http://a", oauth: true })).toBe("exists");
+    expect(added).toHaveLength(1);
+  });
+
+  it("removes only a personal MCP", async () => {
+    const fake = createFakeHost();
+    const removed: unknown[] = [];
+    const mcp = make(
+      fake,
+      storeStub({
+        listUserMcpServers: () => [server("mine", "http://mine")],
+        removeUserMcpServer: (userId: string, name: string) => {
+          removed.push({ userId, name });
+        },
+      }),
+    );
+
+    expect(await mcp.remove("alice", "global")).toBe(false);
+    expect(await mcp.remove("alice", "mine")).toBe(true);
+    expect(removed).toEqual([{ userId: "alice", name: "mine" }]);
+    expect(fake.log.disconnects).toEqual([{ directory: "/ws", server: "mine" }]);
   });
 
   it("finds the integration and starts an OAuth attempt", async () => {
@@ -48,11 +161,7 @@ describe("createMcpAccess", () => {
         },
       ],
     });
-    const mcp = createMcpAccess({
-      host: fake.host,
-      store: { listMcpServers: () => [server()] },
-      directoryOf: () => "/ws",
-    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
 
     expect(await mcp.authorize("alice", "a")).toEqual({
       attemptID: "att_1",
@@ -76,14 +185,19 @@ describe("createMcpAccess", () => {
         },
       ],
     });
-    const mcp = createMcpAccess({
-      host: fake.host,
-      store: { listMcpServers: () => [server()] },
-      directoryOf: () => "/ws",
-    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
 
     expect(await mcp.list("alice")).toEqual([
-      { name: "a", url: "http://a", oauth: true, authorized: true, status: "connected" },
+      {
+        name: "a",
+        url: "http://a",
+        oauth: true,
+        authorized: true,
+        disabled: false,
+        configDisabled: false,
+        personal: false,
+        status: "connected",
+      },
     ]);
   });
 });

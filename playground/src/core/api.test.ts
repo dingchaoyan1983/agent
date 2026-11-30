@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cancelForm, deleteSession, history, HttpError, interrupt, listMcp, listSessions, readEvents, replyForm, sendMessage, authorizeMcp } from "./api.ts";
+import { addMcp, cancelForm, deleteMcp, deleteSession, history, HttpError, interrupt, listMcp, listSessions, readEvents, replyForm, sendMessage, setMcpDisabled, authorizeMcp } from "./api.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -203,11 +203,59 @@ describe("authorization failures", () => {
 
 describe("listMcp", () => {
   it("returns the MCP status list", async () => {
-    const entry = { name: "a", url: "http://a", oauth: true, authorized: false, status: "idle" };
+    const entry = {
+      name: "a",
+      url: "http://a",
+      oauth: true,
+      authorized: false,
+      disabled: false,
+      configDisabled: false,
+      personal: false,
+      status: "idle",
+    };
     vi.stubGlobal("fetch", async (url: string) => {
       expect(url).toBe("/mcp");
       return Response.json({ data: [entry] });
     });
     await expect(listMcp()).resolves.toEqual([entry]);
+  });
+});
+
+describe("addMcp", () => {
+  it("posts the new server", async () => {
+    let body = "";
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = String(init.body);
+      return new Response(null, { status: 201 });
+    });
+    await addMcp({ name: "mine", url: "http://a", oauth: true });
+    expect(body).toBe('{"name":"mine","url":"http://a","oauth":true}');
+  });
+});
+
+describe("setMcpDisabled", () => {
+  it("patches the disabled flag", async () => {
+    let body = "";
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = String(init.body);
+      return new Response(null, { status: 204 });
+    });
+    await setMcpDisabled("example", true);
+    expect(body).toBe('{"disabled":true}');
+  });
+});
+
+describe("deleteMcp", () => {
+  it("deletes the personal server", async () => {
+    let url = "";
+    let method = "";
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit) => {
+      url = input;
+      method = String(init.method);
+      return new Response(null, { status: 204 });
+    });
+    await deleteMcp("mine");
+    expect(url).toBe("/mcp/mine");
+    expect(method).toBe("DELETE");
   });
 });

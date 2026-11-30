@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SessionSummary } from "./core/api.ts";
 import { chat } from "./useChat.ts";
 
@@ -8,6 +9,7 @@ export function SessionList({
   onOpen,
   onDelete,
   onMore,
+  children,
 }: {
   sessions: SessionSummary[];
   current: string | null;
@@ -15,6 +17,7 @@ export function SessionList({
   onOpen: (id: string) => void;
   onDelete: (session: SessionSummary) => void;
   onMore: () => void;
+  children?: ReactNode;
 }) {
   return (
     <aside className="sessions" aria-label="会话列表">
@@ -44,6 +47,7 @@ export function SessionList({
           加载更多会话
         </button>
       )}
+      {children}
     </aside>
   );
 }

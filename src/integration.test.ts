@@ -24,7 +24,16 @@ describe("MCP against the real SDK", () => {
       await mcp.prepare("alice", dir);
 
       expect(await mcp.list("alice")).toEqual([
-        { name: "fake", url: fake.url, oauth: false, authorized: true, status: "connected" },
+        {
+          name: "fake",
+          url: fake.url,
+          oauth: false,
+          authorized: true,
+          disabled: false,
+          configDisabled: false,
+          personal: false,
+          status: "connected",
+        },
       ]);
     } finally {
       await host.close();

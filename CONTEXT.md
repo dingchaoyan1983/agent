@@ -59,6 +59,10 @@ _避免_：token、secret
 用户在浏览器中同意一次 MCP Server 的 OAuth 请求。由 SDK 的 Integration attempt 管理，网关只负责发起和轮询。
 _避免_：登录
 
+**停用**：
+某个用户把某个 MCP Server 标记为不参与自己的 Run，Agent 看不到它的工具；只影响该用户，可随时启用。
+_避免_：关闭、删除
+
 **接入**：
 用某用户的 Credential 把一个 MCP Server 连到其 Workspace，使 Agent 能用它的工具。每次 Run 开始前进行一次。
 _避免_：连接、注册

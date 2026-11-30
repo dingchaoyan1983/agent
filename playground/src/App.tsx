@@ -2,7 +2,19 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "r
 import { AttachmentPreview } from "./AttachmentPreview.tsx";
 import { ACCEPT, LIMITS, checkAttachment, readAttachment, type OutgoingAttachment } from "./attachments.ts";
 import { FormCard } from "./FormCard.tsx";
-import { HttpError, attachmentUrl, authorizeMcp, completeMcpAuth, listMcp, mcpAuthStatus, type McpStatus, type SessionSummary } from "./core/api.ts";
+import {
+  HttpError,
+  addMcp,
+  attachmentUrl,
+  authorizeMcp,
+  completeMcpAuth,
+  deleteMcp,
+  listMcp,
+  mcpAuthStatus,
+  setMcpDisabled,
+  type McpStatus,
+  type SessionSummary,
+} from "./core/api.ts";
 import { type ReplyStatus } from "./core/reply.ts";
 import { needsInterrupt } from "./core/transcript.ts";
 import { ReplyBody } from "./ReplyView.tsx";
@@ -17,6 +29,7 @@ const MCP_STATUS: Record<string, string> = {
   failed: "失败",
   idle: "未连接",
   pending: "连接中",
+  disabled: "已停用",
 };
 const NEAR_BOTTOM_PX = 40;
 
@@ -35,6 +48,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [authAttempts, setAuthAttempts] = useState<Record<string, { attemptID: string; mode: "auto" | "code" }>>({});
   const [authCode, setAuthCode] = useState<Record<string, string>>({});
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState({ name: "", url: "", oauth: true });
   const authTimers = useRef(new Map<string, number>());
   const [mcps, setMcps] = useState<McpStatus[]>([]);
   const [following, setFollowing] = useState(true);
@@ -88,6 +103,36 @@ export function App() {
     try {
       await completeMcpAuth(name, attempt.attemptID, authCode[name]);
       setAuthCode((prev) => ({ ...prev, [name]: "" }));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const toggleMcp = async (name: string, disabled: boolean) => {
+    try {
+      await setMcpDisabled(name, disabled);
+      void refreshMcp();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const saveMcp = async () => {
+    try {
+      await addMcp(draft);
+      setAdding(false);
+      setDraft({ name: "", url: "", oauth: true });
+      void refreshMcp();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const removeMcp = async (name: string) => {
+    if (!window.confirm(`删除 MCP「${name}」？`)) return;
+    try {
+      await deleteMcp(name);
+      void refreshMcp();
     } catch (err) {
       showError(err);
     }
@@ -276,20 +321,14 @@ export function App() {
         onOpen={openSession}
         onDelete={removeSession}
         onMore={moreSessions}
-      />
-      <main>
-        <header>
-        <h1>bv-agent playground</h1>
-        <button onClick={newSession}>新建会话</button>
-      </header>
-      {mcps.length > 0 && (
+      >
         <section className="mcp" aria-label="MCP">
           {mcps.map((m) => (
-            <span key={m.name} className={`mcp-item ${m.status}`} title={m.url}>
+            <span key={m.name} className={`mcp-item ${m.status}${m.disabled ? " disabled" : ""}`} title={m.url}>
               <i className="dot" />
               {m.name}
               <small>{MCP_STATUS[m.status] ?? m.status}</small>
-              {m.oauth && (
+              {m.oauth && !m.disabled && !m.authorized && (
                 authAttempts[m.name]?.mode === "code" ? (
                   <form
                     onSubmit={(e) => {
@@ -306,14 +345,57 @@ export function App() {
                   </form>
                 ) : (
                   <button type="button" onClick={() => startAuth(m.name)}>
-                    {m.authorized ? "重新授权" : "授权"}
+                    授权
                   </button>
                 )
               )}
+              {!m.configDisabled && (
+                <button type="button" onClick={() => toggleMcp(m.name, !m.disabled)}>
+                  {m.disabled ? "启用" : "停用"}
+                </button>
+              )}
+              {m.personal && (
+                <button type="button" onClick={() => removeMcp(m.name)}>
+                  删除
+                </button>
+              )}
             </span>
           ))}
+          {adding ? (
+            <form
+              className="mcp-add"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveMcp();
+              }}
+            >
+              <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="name" />
+              <input value={draft.url} onChange={(e) => setDraft({ ...draft, url: e.target.value })} placeholder="https://…/mcp" />
+              <label>
+                <input
+                  type="checkbox"
+                  checked={draft.oauth}
+                  onChange={(e) => setDraft({ ...draft, oauth: e.target.checked })}
+                />
+                OAuth
+              </label>
+              <button type="submit">保存</button>
+              <button type="button" onClick={() => setAdding(false)}>
+                取消
+              </button>
+            </form>
+          ) : (
+            <button type="button" onClick={() => setAdding(true)}>
+              + 添加
+            </button>
+          )}
         </section>
-      )}
+      </SessionList>
+      <main>
+        <header>
+        <h1>bv-agent playground</h1>
+        <button onClick={newSession}>新建会话</button>
+      </header>
       <section className="transcript" ref={transcript} onScroll={(e) => onScroll(e.currentTarget)}>
         {older && (
           <button onClick={loadEarlier} disabled={runningHere}>

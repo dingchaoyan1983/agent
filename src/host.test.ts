@@ -13,6 +13,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
     cancel: [] as any[],
     add: [] as any[],
     connect: [] as any[],
+    disconnect: [] as any[],
     list: [] as any[],
     integrationList: [] as any[],
     oauthConnect: [] as any[],
@@ -77,6 +78,9 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
       connect: async (input: any) => {
         if (o.throwOn === "connect") throw new Error("connect boom");
         calls.connect.push(input);
+      },
+      disconnect: async (input: any) => {
+        calls.disconnect.push(input);
       },
       list: async (input: any) => {
         if (o.throwOn === "list") throw new Error("list boom");
@@ -272,6 +276,12 @@ describe("adaptSdk", () => {
     await host.integration.oauthCancel({ directory: "/ws/alice", integrationID: "mcp_1", attemptID: "att_1" });
     expect(calls.oauthComplete).toEqual([{ integrationID: "mcp_1", attemptID: "att_1", code: "123", location }]);
     expect(calls.oauthCancel).toEqual([{ integrationID: "mcp_1", attemptID: "att_1", location }]);
+  });
+
+  it("forwards an MCP disconnect", async () => {
+    const { calls, host } = stub();
+    await host.mcp.disconnect({ directory: "/ws/alice", server: "s" });
+    expect(calls.disconnect).toEqual([{ server: "s", location }]);
   });
 
   it("delegates close to the SDK", async () => {

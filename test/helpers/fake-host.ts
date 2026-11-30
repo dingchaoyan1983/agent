@@ -31,6 +31,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     formsList: [] as string[],
     connects: [] as unknown[],
     mcpAdds: [] as unknown[],
+    disconnects: [] as unknown[],
     messageQueries: [] as unknown[],
     messageGets: [] as unknown[],
     sessionList: [] as unknown[],
@@ -120,6 +121,9 @@ export function createFakeHost(options: FakeHostOptions = {}) {
       connect: async (input) => {
         log.connects.push(input);
         return options.mcp?.[input.server] ?? "connected";
+      },
+      disconnect: async (input) => {
+        log.disconnects.push(input);
       },
       list: async () => options.mcpList ?? [],
     },

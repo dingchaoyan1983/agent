@@ -18,6 +18,12 @@ const MessageBody = z
 const FormReplyBody = z.object({ answer: z.record(z.string(), z.unknown()) });
 const FormCancelBody = z.object({ message: z.string().optional() });
 const AuthCodeBody = z.object({ code: z.string().optional() });
+const McpAddBody = z.object({
+  name: z.string().min(1),
+  url: z.string().min(1),
+  oauth: z.boolean().default(true),
+});
+const McpDisabledBody = z.object({ disabled: z.boolean() });
 
 const FORM_FAILURES = {
   "not-found": { status: 404, error: "Form not found or already closed" },
@@ -39,7 +45,17 @@ const respondForm = (ctx: Context, result: FormResult) => {
 export type AppDeps = {
   verify: Verify;
   workspaces: Pick<ReturnType<typeof createWorkspaces>, "provision">;
-  mcp: Pick<McpAccess, "list" | "authorize" | "authorizeStatus" | "authorizeComplete" | "authorizeCancel">;
+  mcp: Pick<
+    McpAccess,
+    | "list"
+    | "authorize"
+    | "authorizeStatus"
+    | "authorizeComplete"
+    | "authorizeCancel"
+    | "setDisabled"
+    | "add"
+    | "remove"
+  >;
   sessions: ReturnType<typeof createSessions>;
   forms: Pick<Forms, "reply" | "cancel" | "pending">;
   limits: AttachmentLimits;
@@ -60,6 +76,51 @@ export function createApp(deps: AppDeps) {
 
   router.get("/mcp", auth, async (ctx) => {
     ctx.body = { data: await deps.mcp.list(ctx.state.userId) };
+  });
+
+  router.post("/mcp", auth, async (ctx) => {
+    const parsed = McpAddBody.safeParse(ctx.request.body);
+    if (!parsed.success) {
+      ctx.status = 400;
+      ctx.body = { error: "name and url are required" };
+      return;
+    }
+    const result = await deps.mcp.add(ctx.state.userId, parsed.data);
+    if (result === "invalid") {
+      ctx.status = 400;
+      ctx.body = { error: "invalid name or url" };
+      return;
+    }
+    if (result === "exists") {
+      ctx.status = 409;
+      ctx.body = { error: "mcp already exists" };
+      return;
+    }
+    ctx.status = 201;
+  });
+
+  router.delete("/mcp/:name", auth, async (ctx) => {
+    if (!(await deps.mcp.remove(ctx.state.userId, ctx.params.name))) {
+      ctx.status = 404;
+      ctx.body = { error: "personal mcp not found" };
+      return;
+    }
+    ctx.status = 204;
+  });
+
+  router.patch("/mcp/:name", auth, async (ctx) => {
+    const parsed = McpDisabledBody.safeParse(ctx.request.body);
+    if (!parsed.success) {
+      ctx.status = 400;
+      ctx.body = { error: "disabled is required" };
+      return;
+    }
+    if (!(await deps.mcp.setDisabled(ctx.state.userId, ctx.params.name, parsed.data.disabled))) {
+      ctx.status = 404;
+      ctx.body = { error: "mcp not found" };
+      return;
+    }
+    ctx.status = 204;
   });
 
   router.post("/mcp/:name/authorize", auth, async (ctx) => {

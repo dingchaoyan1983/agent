@@ -68,8 +68,34 @@ export type McpStatus = {
   url: string;
   oauth: boolean;
   authorized: boolean;
+  disabled: boolean;
+  configDisabled: boolean;
+  personal: boolean;
   status: string;
 };
+
+export async function addMcp(input: { name: string; url: string; oauth: boolean }): Promise<void> {
+  const res = await fetch("/mcp", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw await httpError(res);
+}
+
+export async function deleteMcp(name: string): Promise<void> {
+  const res = await fetch(`/mcp/${encodeURIComponent(name)}`, { method: "DELETE" });
+  if (!res.ok && res.status !== 404) throw await httpError(res);
+}
+
+export async function setMcpDisabled(name: string, disabled: boolean): Promise<void> {
+  const res = await fetch(`/mcp/${encodeURIComponent(name)}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ disabled }),
+  });
+  if (!res.ok) throw await httpError(res);
+}
 
 export async function listMcp(): Promise<McpStatus[]> {
   const res = await fetch("/mcp");

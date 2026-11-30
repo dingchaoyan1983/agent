@@ -9,6 +9,17 @@ export function openStore(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`
     CREATE TABLE IF NOT EXISTS mcp_servers (name TEXT PRIMARY KEY, config_json TEXT);
+    CREATE TABLE IF NOT EXISTS mcp_user_servers (
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      config_json TEXT NOT NULL,
+      PRIMARY KEY (user_id, name)
+    );
+    CREATE TABLE IF NOT EXISTS mcp_user_disabled (
+      user_id TEXT NOT NULL,
+      server TEXT NOT NULL,
+      PRIMARY KEY (user_id, server)
+    );
   `);
   // One-time migration: session ownership and workspace paths are derived; old deployments can drop these tables safely.
   db.exec("DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS workspaces;");
@@ -22,11 +33,12 @@ export function openStore(path: string) {
 
   return {
     close: () => db.close(),
-    addMcpServer: (server: McpServer) =>
+    addMcpServer: (server: McpServer) => {
       run("INSERT OR REPLACE INTO mcp_servers (name, config_json) VALUES (?, ?)").run(
         server.name,
         JSON.stringify(server.config),
-      ),
+      );
+    },
     listMcpServers: (): McpServer[] =>
       run("SELECT name, config_json FROM mcp_servers ORDER BY name")
         .all()
@@ -34,6 +46,33 @@ export function openStore(path: string) {
           name: row.name as string,
           config: JSON.parse(row.config_json as string) as McpServer["config"],
         })),
+    addUserMcpServer: (userId: string, server: McpServer) => {
+      run("INSERT OR REPLACE INTO mcp_user_servers (user_id, name, config_json) VALUES (?, ?, ?)").run(
+        userId,
+        server.name,
+        JSON.stringify(server.config),
+      );
+    },
+    listUserMcpServers: (userId: string): McpServer[] =>
+      run("SELECT name, config_json FROM mcp_user_servers WHERE user_id = ? ORDER BY name")
+        .all(userId)
+        .map((row) => ({
+          name: row.name as string,
+          config: JSON.parse(row.config_json as string) as McpServer["config"],
+        })),
+    removeUserMcpServer: (userId: string, name: string) => {
+      run("DELETE FROM mcp_user_servers WHERE user_id = ? AND name = ?").run(userId, name);
+    },
+    setMcpDisabled: (userId: string, server: string, disabled: boolean) => {
+      if (disabled) run("INSERT OR REPLACE INTO mcp_user_disabled (user_id, server) VALUES (?, ?)").run(userId, server);
+      else run("DELETE FROM mcp_user_disabled WHERE user_id = ? AND server = ?").run(userId, server);
+    },
+    listMcpDisabled: (userId: string): Set<string> =>
+      new Set(
+        run("SELECT server FROM mcp_user_disabled WHERE user_id = ?")
+          .all(userId)
+          .map((row) => row.server as string),
+      ),
   };
 }
 

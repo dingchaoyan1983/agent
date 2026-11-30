@@ -167,10 +167,12 @@ form input {
 
 .mcp {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  padding: 8px 16px;
-  border-bottom: 1px solid #ddd;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #ddd;
   font-size: 12px;
 }
 
@@ -201,4 +203,19 @@ form input {
 
 .mcp-item small {
   color: #666;
+}
+
+.mcp-item.disabled {
+  opacity: 0.6;
+}
+
+.mcp-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mcp-add input {
+  width: 120px;
+  font-size: 12px;
 }

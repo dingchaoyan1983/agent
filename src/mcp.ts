@@ -1,11 +1,14 @@
 import type { Host, McpConfig } from "./host.ts";
-import type { Store, McpServer } from "./store.ts";
+import type { McpServer, Store } from "./store.ts";
 
 export type McpStatus = {
   name: string;
   url: string;
   oauth: boolean;
   authorized: boolean;
+  disabled: boolean;
+  configDisabled: boolean;
+  personal: boolean;
   status: string;
 };
 
@@ -18,10 +21,33 @@ export type McpAuth = {
 
 export function createMcpAccess(deps: {
   host: Pick<Host, "mcp" | "integration">;
-  store: Pick<Store, "listMcpServers">;
+  store: Pick<
+    Store,
+    | "listMcpServers"
+    | "listUserMcpServers"
+    | "addUserMcpServer"
+    | "removeUserMcpServer"
+    | "setMcpDisabled"
+    | "listMcpDisabled"
+  >;
   directoryOf: (userId: string) => string | undefined;
 }) {
-  const serverFor = (name: string) => deps.store.listMcpServers().find((entry) => entry.name === name);
+  const viewFor = (userId: string) => {
+    const personalServers = deps.store.listUserMcpServers(userId);
+    const personal = new Set(personalServers.map((server) => server.name));
+    const merged = new Map(deps.store.listMcpServers().map((server) => [server.name, server]));
+    for (const server of personalServers) merged.set(server.name, server);
+    return { servers: [...merged.values()].sort((a, b) => a.name.localeCompare(b.name)), personal };
+  };
+
+  const serverFor = (userId: string, name: string) =>
+    viewFor(userId).servers.find((server) => server.name === name);
+
+  const disabledOf = (server: McpServer, userDisabled: Set<string>) =>
+    Boolean(server.config.disabled) || userDisabled.has(server.name);
+
+  const disconnectQuietly = (directory: string, name: string) =>
+    deps.host.mcp.disconnect({ directory, server: name }).catch(() => {});
 
   const ensureAdded = async (directory: string, server: { name: string; config: McpConfig }) => {
     await deps.host.mcp.add({
@@ -37,14 +63,16 @@ export function createMcpAccess(deps: {
   };
 
   return {
-    async prepare(_userId: string, directory: string): Promise<void> {
-      for (const server of deps.store.listMcpServers()) {
+    async prepare(userId: string, directory: string): Promise<void> {
+      const disabled = deps.store.listMcpDisabled(userId);
+      for (const server of viewFor(userId).servers) {
+        if (disabledOf(server, disabled)) {
+          await disconnectQuietly(directory, server.name);
+          continue;
+        }
         try {
           await ensureAdded(directory, server);
-          await deps.host.mcp.connect({
-            directory,
-            server: server.name,
-          });
+          await deps.host.mcp.connect({ directory, server: server.name });
         } catch (err) {
           console.error(`mcp ${server.name} prepare failed:`, err);
         }
@@ -52,16 +80,21 @@ export function createMcpAccess(deps: {
     },
 
     async list(userId: string): Promise<McpStatus[]> {
-      const servers = deps.store.listMcpServers();
+      const { servers, personal } = viewFor(userId);
       if (servers.length === 0) return [];
       const directory = deps.directoryOf(userId);
+      const disabled = deps.store.listMcpDisabled(userId);
       const oauthOf = (server: McpServer) => server.config.oauth !== false;
+
       if (!directory)
         return servers.map((server) => ({
           name: server.name,
           url: server.config.url,
           oauth: oauthOf(server),
           authorized: false,
+          disabled: disabledOf(server, disabled),
+          configDisabled: Boolean(server.config.disabled),
+          personal: personal.has(server.name),
           status: "idle",
         }));
 
@@ -72,6 +105,7 @@ export function createMcpAccess(deps: {
       const statusByName = new Map(runtime.map((entry) => [entry.name, entry.status]));
       return servers.map((server) => {
         const oauth = oauthOf(server);
+        const status = statusByName.get(server.name) ?? "idle";
         const integration = integrations.find(
           (entry) => entry.metadata?.source === "mcp" && entry.name === server.name,
         );
@@ -81,14 +115,17 @@ export function createMcpAccess(deps: {
           url: server.config.url,
           oauth,
           authorized: !oauth || Boolean(connection && connection.status?.status !== "needs_auth"),
-          status: statusByName.get(server.name) ?? "idle",
+          disabled: disabledOf(server, disabled) || status === "disabled",
+          configDisabled: Boolean(server.config.disabled),
+          personal: personal.has(server.name),
+          status,
         };
       });
     },
 
     async authorize(userId: string, name: string): Promise<McpAuth | undefined> {
       const directory = deps.directoryOf(userId);
-      const server = serverFor(name);
+      const server = serverFor(userId, name);
       if (!directory || !server) return undefined;
       await ensureAdded(directory, server);
       const integration = await integrationFor(directory, name);
@@ -140,6 +177,56 @@ export function createMcpAccess(deps: {
         integrationID: integration.id,
         attemptID,
       });
+    },
+
+    async setDisabled(userId: string, name: string, disabled: boolean): Promise<boolean> {
+      const server = serverFor(userId, name);
+      if (!server) return false;
+      if (disabled && server.config.disabled) return true;
+      if (!disabled && server.config.disabled) return false;
+      deps.store.setMcpDisabled(userId, name, disabled);
+      const directory = deps.directoryOf(userId);
+      if (directory) {
+        if (disabled) await disconnectQuietly(directory, name);
+        else {
+          await ensureAdded(directory, server);
+          await deps.host.mcp.connect({ directory, server: name }).catch(() => {});
+        }
+      }
+      return true;
+    },
+
+    async add(userId: string, input: { name: string; url: string; oauth: boolean }) {
+      if (!/^[a-z0-9][a-z0-9_-]*$/.test(input.name)) return "invalid" as const;
+      const url = URL.canParse(input.url) ? new URL(input.url) : undefined;
+      if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return "invalid" as const;
+      if (viewFor(userId).personal.has(input.name)) return "exists" as const;
+
+      const config = {
+        type: "remote" as const,
+        url: input.url,
+        ...(input.oauth ? { oauth: {} } : { oauth: false }),
+      };
+      deps.store.addUserMcpServer(userId, { name: input.name, config });
+      const directory = deps.directoryOf(userId);
+      if (directory) {
+        try {
+          await deps.host.mcp.add({ directory, server: input.name, config: config as McpConfig });
+          await deps.host.mcp.connect({ directory, server: input.name });
+        } catch (err) {
+          console.error(`mcp ${input.name} connect failed:`, err);
+        }
+      }
+      return "ok" as const;
+    },
+
+    async remove(userId: string, name: string): Promise<boolean> {
+      if (!viewFor(userId).personal.has(name)) return false;
+      deps.store.removeUserMcpServer(userId, name);
+      deps.store.setMcpDisabled(userId, name, false);
+      const directory = deps.directoryOf(userId);
+      if (directory) await disconnectQuietly(directory, name);
+      return true;
     },
   };
 }
