@@ -13,7 +13,7 @@ _避免_：机器人、assistant
 _避免_：runtime、SDK（SDK 是 Host 的一个实现，不是概念本身）
 
 **Workspace**：
-某个用户专属的工作目录，Agent 在其中运行。保存该用户可见的 MCP 配置与 Skill 的同步结果。
+某个用户专属的工作目录，Agent 在其中运行。保存该用户可见的 Skill 的同步结果；MCP Server 不写入 Workspace，只在每次 Run 前经“接入”注入运行时。
 _避免_：location、租户、用户目录
 
 **Session**：
@@ -47,8 +47,12 @@ _避免_：插件、prompt 模板
 Agent 可使用其工具的外部服务。分**全局 MCP Server**（管理员登记，所有用户可见）与**个人 MCP Server**（用户自己添加，仅其 Workspace 可见）；同名时个人优先。个人 MCP Server 只能是远程服务。
 _避免_：连接器、插件
 
+**管理员**：
+有权登记或移除全局 MCP Server 的人。网关本身不核验这一身份，由调用登记接口的一方负责授权。
+_避免_：超级用户、运维
+
 **同步**：
-把某用户可见的 MCP Server 与 Skill（全局叠加个人）按库中记录生成到其 Workspace，使其对该用户的下一次 Run 生效。
+把某用户可见的 Skill（全局叠加个人）按库中记录生成到其 Workspace，使其对该用户的下一次 Run 生效。
 _避免_：刷新、热更新、provision（那是首次创建 Workspace）
 
 **Credential**：
@@ -64,7 +68,7 @@ _避免_：登录
 _避免_：关闭、删除
 
 **接入**：
-用某用户的 Credential 把一个 MCP Server 连到其 Workspace，使 Agent 能用它的工具。每次 Run 开始前进行一次。
+用某用户的 Credential 把一个 MCP Server 连到其 Workspace，使 Agent 能用它的工具。每次 Run 开始前进行一次；同时断开该用户已不可见的 MCP Server（例如被管理员移除的全局 MCP Server）。
 _避免_：连接、注册
 
 **Chat Client**：
