@@ -21,11 +21,30 @@ export type McpAuth = {
 
 const isHttpUrl = (value: string) => URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
 
+export type McpAddInput = { name: string; url: string; oauth: boolean; auth_server_metadata_url?: string };
+
+/** The config for a new MCP server, or undefined when the input is invalid. */
+const configFor = (input: McpAddInput) => {
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(input.name)) return undefined;
+  if (!isHttpUrl(input.url)) return undefined;
+  const metadataUrl = input.auth_server_metadata_url;
+  if (metadataUrl !== undefined && (!input.oauth || !isHttpUrl(metadataUrl))) return undefined;
+  return {
+    type: "remote" as const,
+    url: input.url,
+    ...(input.oauth
+      ? { oauth: metadataUrl ? { auth_server_metadata_url: metadataUrl } : {} }
+      : { oauth: false }),
+  };
+};
+
 export function createMcpAccess(deps: {
   host: Pick<Host, "mcp" | "integration">;
   store: Pick<
     Store,
     | "listMcpServers"
+    | "addMcpServer"
+    | "removeMcpServer"
     | "listUserMcpServers"
     | "addUserMcpServer"
     | "removeUserMcpServer"
@@ -67,7 +86,13 @@ export function createMcpAccess(deps: {
   return {
     async prepare(userId: string, directory: string): Promise<void> {
       const disabled = deps.store.listMcpDisabled(userId);
-      for (const server of viewFor(userId).servers) {
+      const servers = viewFor(userId).servers;
+      const visible = new Set(servers.map((server) => server.name));
+      const runtime = await deps.host.mcp.list(directory).catch(() => []);
+      for (const entry of runtime) {
+        if (!visible.has(entry.name) && entry.status !== "disabled") await disconnectQuietly(directory, entry.name);
+      }
+      for (const server of servers) {
         if (disabledOf(server, disabled)) {
           await disconnectQuietly(directory, server.name);
           continue;
@@ -199,23 +224,11 @@ export function createMcpAccess(deps: {
       return true;
     },
 
-    async add(
-      userId: string,
-      input: { name: string; url: string; oauth: boolean; auth_server_metadata_url?: string },
-    ) {
-      if (!/^[a-z0-9][a-z0-9_-]*$/.test(input.name)) return "invalid" as const;
-      if (!isHttpUrl(input.url)) return "invalid" as const;
-      const metadataUrl = input.auth_server_metadata_url;
-      if (metadataUrl !== undefined && (!input.oauth || !isHttpUrl(metadataUrl))) return "invalid" as const;
+    async add(userId: string, input: McpAddInput) {
+      const config = configFor(input);
+      if (!config) return "invalid" as const;
       if (viewFor(userId).personal.has(input.name)) return "exists" as const;
 
-      const config = {
-        type: "remote" as const,
-        url: input.url,
-        ...(input.oauth
-          ? { oauth: metadataUrl ? { auth_server_metadata_url: metadataUrl } : {} }
-          : { oauth: false }),
-      };
       deps.store.addUserMcpServer(userId, { name: input.name, config });
       const directory = deps.directoryOf(userId);
       if (directory) {
@@ -227,6 +240,20 @@ export function createMcpAccess(deps: {
         }
       }
       return "ok" as const;
+    },
+
+    async addGlobal(input: McpAddInput) {
+      const config = configFor(input);
+      if (!config) return "invalid" as const;
+      if (deps.store.listMcpServers().some((server) => server.name === input.name)) return "exists" as const;
+      deps.store.addMcpServer({ name: input.name, config });
+      return "ok" as const;
+    },
+
+    removeGlobal(name: string): boolean {
+      if (!deps.store.listMcpServers().some((server) => server.name === name)) return false;
+      deps.store.removeMcpServer(name);
+      return true;
     },
 
     async remove(userId: string, name: string): Promise<boolean> {

@@ -59,6 +59,8 @@ export type AppDeps = {
     | "setDisabled"
     | "add"
     | "remove"
+    | "addGlobal"
+    | "removeGlobal"
   >;
   sessions: ReturnType<typeof createSessions>;
   forms: Pick<Forms, "reply" | "cancel" | "pending">;
@@ -82,31 +84,45 @@ export function createApp(deps: AppDeps) {
     ctx.body = { data: await deps.mcp.list(ctx.state.userId) };
   });
 
-  router.post("/mcp", auth, async (ctx) => {
-    const parsed = McpAddBody.safeParse(ctx.request.body);
-    if (!parsed.success) {
-      ctx.status = 400;
-      ctx.body = { error: "name and url are required" };
-      return;
-    }
-    const result = await deps.mcp.add(ctx.state.userId, parsed.data);
-    if (result === "invalid") {
-      ctx.status = 400;
-      ctx.body = { error: "invalid name or url" };
-      return;
-    }
-    if (result === "exists") {
-      ctx.status = 409;
-      ctx.body = { error: "mcp already exists" };
-      return;
-    }
-    ctx.status = 201;
-  });
+  const mcpAddRoute =
+    (add: (ctx: Context, input: z.infer<typeof McpAddBody>) => Promise<"ok" | "invalid" | "exists">) =>
+    async (ctx: Context) => {
+      const parsed = McpAddBody.safeParse(ctx.request.body);
+      if (!parsed.success) {
+        ctx.status = 400;
+        ctx.body = { error: "name and url are required" };
+        return;
+      }
+      const result = await add(ctx, parsed.data);
+      if (result === "invalid") {
+        ctx.status = 400;
+        ctx.body = { error: "invalid name or url" };
+        return;
+      }
+      if (result === "exists") {
+        ctx.status = 409;
+        ctx.body = { error: "mcp already exists" };
+        return;
+      }
+      ctx.status = 201;
+    };
+
+  router.post("/mcp", auth, mcpAddRoute((ctx, input) => deps.mcp.add(ctx.state.userId, input)));
+  router.post("/admin/mcp", auth, mcpAddRoute((_ctx, input) => deps.mcp.addGlobal(input)));
 
   router.delete("/mcp/:name", auth, async (ctx) => {
     if (!(await deps.mcp.remove(ctx.state.userId, ctx.params.name))) {
       ctx.status = 404;
       ctx.body = { error: "personal mcp not found" };
+      return;
+    }
+    ctx.status = 204;
+  });
+
+  router.delete("/admin/mcp/:name", auth, async (ctx) => {
+    if (!deps.mcp.removeGlobal(ctx.params.name)) {
+      ctx.status = 404;
+      ctx.body = { error: "global mcp not found" };
       return;
     }
     ctx.status = 204;

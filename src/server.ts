@@ -24,7 +24,6 @@ const host = await createHost({
   tools: DISABLED_TOOLS,
 });
 const workspaces = createWorkspaces({
-  store,
   rootDir: join(dataDir, "users"),
   skillsDir: "skills",
 });

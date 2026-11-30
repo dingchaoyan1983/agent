@@ -61,7 +61,7 @@ export async function startE2eApp() {
   await mkdir(skillsDir, { recursive: true });
   const host = await createHost({ isolatedHome: join(root, "home"), providers, tools: DISABLED_TOOLS });
   const store = openStore(":memory:");
-  const workspaces = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
+  const workspaces = createWorkspaces({ rootDir: join(root, "users"), skillsDir });
   const forms = createForms({ host });
   const mcp = createMcpAccess({
     host,

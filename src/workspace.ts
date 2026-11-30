@@ -1,7 +1,6 @@
-import { cp, mkdir, readdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { McpServer, Store } from "./store.ts";
 
 export const isSafeUserId = (userId: string) => /^[A-Za-z0-9_-]{1,64}$/.test(userId);
 
@@ -35,15 +34,7 @@ export const DISABLED_TOOLS = [
   "opencode_worktree_remove",
 ];
 
-export function buildWorkspaceConfig(servers: McpServer[]) {
-  return {
-    mcp: {
-      servers: Object.fromEntries(servers.map((server) => [server.name, server.config])),
-    },
-  };
-}
-
-export function createWorkspaces(deps: { store: Pick<Store, "listMcpServers">; rootDir: string; skillsDir: string }) {
+export function createWorkspaces(deps: { rootDir: string; skillsDir: string }) {
   const directoryFor = (userId: string) => {
     if (!isSafeUserId(userId)) throw new Error("非法的用户 ID");
     return join(deps.rootDir, userId);
@@ -59,11 +50,6 @@ export function createWorkspaces(deps: { store: Pick<Store, "listMcpServers">; r
     async provision(userId: string): Promise<{ directory: string }> {
       const directory = directoryFor(userId);
       await mkdir(directory, { recursive: true });
-
-      await writeFile(
-        join(directory, "opencode.jsonc"),
-        JSON.stringify(buildWorkspaceConfig(deps.store.listMcpServers()), null, 2),
-      );
 
       const entries = await readdir(deps.skillsDir, { withFileTypes: true });
       const dirs = entries.filter((e) => e.isDirectory());

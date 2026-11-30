@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtemp, mkdir, writeFile, readFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, rm, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { openStore } from "./store.ts";
 import { createWorkspaces, isSafeUserId } from "./workspace.ts";
 
 let root: string;
@@ -20,24 +20,15 @@ afterEach(async () => {
 });
 
 describe("workspace provisioning", () => {
-  it("writes every MCP server into the workspace config", async () => {
-    const store = openStore(":memory:");
-    store.addMcpServer({ name: "public", config: { type: "remote", url: "http://p", oauth: false } });
-    store.addMcpServer({
-      name: "secure",
-      config: { type: "remote", url: "http://s" },
-    });
-    const ws = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
+  it("syncs skills into the workspace and writes no MCP config", async () => {
+    const ws = createWorkspaces({ rootDir: join(root, "users"), skillsDir });
 
     const { directory } = await ws.provision("alice");
 
-    const config = JSON.parse(await readFile(join(directory, "opencode.jsonc"), "utf8"));
-    expect(Object.keys(config.mcp.servers)).toEqual(["public", "secure"]);
-    expect(config.tools).toBeUndefined();
+    expect(existsSync(join(directory, "opencode.jsonc"))).toBe(false);
     expect(await readdir(join(directory, ".agents", "skills"))).toEqual(["demo"]);
     expect(ws.directoryFor("alice")).toBe(directory);
     expect(ws.existingDirectoryFor("alice")).toBe(directory);
-    store.close();
   });
 
   it("rejects user ids that could escape the root directory", () => {
@@ -47,9 +38,7 @@ describe("workspace provisioning", () => {
   });
 
   it("reports no existing directory before provisioning", () => {
-    const store = openStore(":memory:");
-    const ws = createWorkspaces({ store, rootDir: join(root, "users"), skillsDir });
+    const ws = createWorkspaces({ rootDir: join(root, "users"), skillsDir });
     expect(ws.existingDirectoryFor("alice")).toBeUndefined();
-    store.close();
   });
 });

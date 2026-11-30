@@ -12,6 +12,8 @@ type StoreStub = Parameters<typeof createMcpAccess>[0]["store"];
 
 const storeStub = (over: Partial<StoreStub> = {}): StoreStub => ({
   listMcpServers: () => [],
+  addMcpServer: () => {},
+  removeMcpServer: () => {},
   listUserMcpServers: () => [],
   addUserMcpServer: () => {},
   removeUserMcpServer: () => {},
@@ -59,6 +61,22 @@ describe("createMcpAccess", () => {
     expect(fake.log.mcpAdds).toEqual([]);
     expect(fake.log.connects).toEqual([]);
     expect(fake.log.disconnects).toEqual([{ directory: "/ws", server: "a" }]);
+  });
+
+  it("disconnects runtime servers that are no longer visible to this user", async () => {
+    const fake = createFakeHost({
+      mcpList: [
+        { name: "a", status: "connected" },
+        { name: "gone", status: "connected" },
+        { name: "gone-already", status: "disabled" },
+      ],
+    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
+
+    await mcp.prepare("alice", "/ws");
+
+    expect(fake.log.disconnects).toEqual([{ directory: "/ws", server: "gone" }]);
+    expect(fake.log.connects).toEqual([{ directory: "/ws", server: "a" }]);
   });
 
   it("merges a personal MCP over the global one", async () => {
@@ -152,6 +170,42 @@ describe("createMcpAccess", () => {
     const config = { type: "remote", url: "http://a", oauth: { auth_server_metadata_url: "http://m/.well-known/x" } };
     expect(added).toEqual([{ name: "mine", config }]);
     expect(fake.log.mcpAdds).toEqual([{ directory: "/ws", server: "mine", config }]);
+  });
+
+  it("adds and removes a global MCP in the store only", async () => {
+    const fake = createFakeHost();
+    const stored: McpServer[] = [];
+    const mcp = make(
+      fake,
+      storeStub({
+        listMcpServers: () => stored,
+        addMcpServer: (value: McpServer) => {
+          stored.push(value);
+        },
+        removeMcpServer: (name: string) => {
+          stored.splice(stored.findIndex((entry) => entry.name === name), 1);
+        },
+      }),
+    );
+    const base = { name: "shared", url: "http://s", oauth: true };
+
+    expect(await mcp.addGlobal({ ...base, name: "Bad Name" })).toBe("invalid");
+    expect(await mcp.addGlobal({ ...base, url: "ftp://s" })).toBe("invalid");
+    expect(await mcp.addGlobal({ ...base, oauth: false, auth_server_metadata_url: "http://m" })).toBe("invalid");
+    expect(stored).toEqual([]);
+
+    expect(await mcp.addGlobal({ ...base, auth_server_metadata_url: "http://m/x" })).toBe("ok");
+    expect(stored).toEqual([
+      { name: "shared", config: { type: "remote", url: "http://s", oauth: { auth_server_metadata_url: "http://m/x" } } },
+    ]);
+    expect(await mcp.addGlobal(base)).toBe("exists");
+
+    expect(mcp.removeGlobal("missing")).toBe(false);
+    expect(mcp.removeGlobal("shared")).toBe(true);
+    expect(stored).toEqual([]);
+
+    expect(fake.log.mcpAdds).toEqual([]);
+    expect(fake.log.disconnects).toEqual([]);
   });
 
   it("removes only a personal MCP", async () => {

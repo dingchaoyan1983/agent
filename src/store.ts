@@ -39,6 +39,9 @@ export function openStore(path: string) {
         JSON.stringify(server.config),
       );
     },
+    removeMcpServer: (name: string) => {
+      run("DELETE FROM mcp_servers WHERE name = ?").run(name);
+    },
     listMcpServers: (): McpServer[] =>
       run("SELECT name, config_json FROM mcp_servers ORDER BY name")
         .all()

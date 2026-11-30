@@ -18,6 +18,18 @@ describe("store", () => {
     store.close();
   });
 
+  it("removes a global MCP server by name", () => {
+    const store = openStore(":memory:");
+    store.addMcpServer({ name: "a", config: { type: "remote", url: "http://a" } });
+    store.addMcpServer({ name: "b", config: { type: "remote", url: "http://b" } });
+
+    store.removeMcpServer("a");
+    store.removeMcpServer("missing");
+
+    expect(store.listMcpServers().map((server) => server.name)).toEqual(["b"]);
+    store.close();
+  });
+
   it("backfills config_json from the legacy url column", () => {
     const path = join(tmpdir(), `bv-store-${randomUUID()}.db`);
     const legacy = new DatabaseSync(path);

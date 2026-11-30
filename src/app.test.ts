@@ -180,6 +180,54 @@ describe("routes", () => {
     });
   });
 
+  it("adds and removes a global MCP server through /admin/mcp", async () => {
+    let result: "ok" | "invalid" | "exists" = "ok";
+    let removed = true;
+    const calls: unknown[] = [];
+    const mcp = {
+      list: async () => [],
+      addGlobal: async (input: unknown) => {
+        calls.push(input);
+        return result;
+      },
+      removeGlobal: (name: string) => {
+        calls.push(name);
+        return removed;
+      },
+    };
+    const headers = { cookie: "admin-token=good", "content-type": "application/json" };
+    await withServer(createApp(deps({ mcp } as any)), async (base) => {
+      const post = (body: unknown) =>
+        fetch(`${base}/admin/mcp`, { method: "POST", headers, body: JSON.stringify(body) });
+      const del = (name: string) => fetch(`${base}/admin/mcp/${name}`, { method: "DELETE", headers });
+
+      expect((await post({ name: "shared", url: "http://s", auth_server_metadata_url: "http://m" })).status).toBe(201);
+      expect(calls).toEqual([{ name: "shared", url: "http://s", oauth: true, auth_server_metadata_url: "http://m" }]);
+
+      result = "exists";
+      expect((await post({ name: "shared", url: "http://s" })).status).toBe(409);
+      result = "invalid";
+      expect((await post({ name: "shared", url: "ftp://s" })).status).toBe(400);
+      expect((await post({ name: "shared" })).status).toBe(400);
+
+      expect((await del("shared")).status).toBe(204);
+      removed = false;
+      expect((await del("shared")).status).toBe(404);
+    });
+  });
+
+  it("requires a login for /admin/mcp", async () => {
+    await withServer(createApp(deps()), async (base) => {
+      const post = await fetch(`${base}/admin/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "shared", url: "http://s" }),
+      });
+      const del = await fetch(`${base}/admin/mcp/shared`, { method: "DELETE" });
+      expect([post.status, del.status]).toEqual([401, 401]);
+    });
+  });
+
   it("does not delete a global MCP server", async () => {
     const mcp = { remove: async () => false };
     await withServer(createApp(deps({ mcp } as any)), async (base) => {

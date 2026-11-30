@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createSdk } from "../src/host.ts";
 import { providers } from "../src/providers.ts";
-import { buildWorkspaceConfig } from "../src/workspace.ts";
 import { startFakeMcp } from "../test/fixtures/fake-mcp.ts";
 
 const assert = (cond: unknown, msg: string) => {
@@ -15,7 +14,6 @@ const GLOBAL_MCP = ["gitlab", "jenkins", "playwright", "codegraph", "figma"];
 
 const dir = await mkdtemp(join(tmpdir(), "bv-gate-"));
 const model = { providerID: process.env.MODEL_PROVIDER!, id: process.env.MODEL_ID! };
-await writeFile(join(dir, "opencode.jsonc"), JSON.stringify(buildWorkspaceConfig([])));
 await mkdir(join(dir, ".agents", "skills", "gate-skill"), { recursive: true });
 await writeFile(
   join(dir, ".agents", "skills", "gate-skill", "SKILL.md"),
