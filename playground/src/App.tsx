@@ -75,10 +75,18 @@ export function App() {
   };
 
   const startAuth = async (name: string) => {
+    // Open the window synchronously: the browser only allows it within a few seconds of the click,
+    // and discovering a remote authorization server can take longer than that.
+    const popup = window.open("about:blank", "_blank");
+    if (popup) {
+      popup.document.body.textContent = "正在连接授权服务器…";
+      popup.opener = null;
+    }
     try {
       const attempt = await authorizeMcp(name);
       setAuthAttempts((prev) => ({ ...prev, [name]: { attemptID: attempt.attemptID, mode: attempt.mode } }));
-      window.open(attempt.url, "_blank");
+      if (popup) popup.location.href = attempt.url;
+      else window.open(attempt.url, "_blank");
       const timer = window.setInterval(async () => {
         const state = await mcpAuthStatus(name, attempt.attemptID).catch(() => undefined);
         if (!state || state.status === "pending") return;
@@ -93,6 +101,7 @@ export function App() {
       }, 1500);
       authTimers.current.set(name, timer);
     } catch (err) {
+      popup?.close();
       showError(err);
     }
   };
