@@ -114,7 +114,8 @@ export function createMcpAccess(deps: {
           name: server.name,
           url: server.config.url,
           oauth,
-          authorized: !oauth || Boolean(connection && connection.status?.status !== "needs_auth"),
+          authorized:
+            !oauth || (Boolean(connection && connection.status?.status !== "needs_auth") && status !== "needs_auth"),
           disabled: disabledOf(server, disabled) || status === "disabled",
           configDisabled: Boolean(server.config.disabled),
           personal: personal.has(server.name),

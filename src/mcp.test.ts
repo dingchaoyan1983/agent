@@ -200,4 +200,22 @@ describe("createMcpAccess", () => {
       },
     ]);
   });
+
+  it("is not authorized when a stored credential is rejected by the MCP server", async () => {
+    const fake = createFakeHost({
+      mcpList: [{ name: "a", status: "needs_auth" }],
+      integrations: [
+        {
+          id: "mcp_1",
+          name: "a",
+          metadata: { source: "mcp" },
+          methods: [{ id: "login", type: "oauth", label: "a" }],
+          connections: [{ type: "credential" }],
+        },
+      ],
+    });
+    const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
+
+    expect(await mcp.list("alice")).toMatchObject([{ name: "a", authorized: false, status: "needs_auth" }]);
+  });
 });
