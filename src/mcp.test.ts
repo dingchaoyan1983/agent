@@ -130,6 +130,30 @@ describe("createMcpAccess", () => {
     expect(added).toHaveLength(1);
   });
 
+  it("stores auth_server_metadata_url in the oauth config and rejects bad combinations", async () => {
+    const fake = createFakeHost();
+    const added: unknown[] = [];
+    const mcp = make(
+      fake,
+      storeStub({
+        addUserMcpServer: (_userId: string, value: unknown) => {
+          added.push(value);
+        },
+      }),
+    );
+    const base = { name: "mine", url: "http://a", oauth: true };
+
+    expect(await mcp.add("alice", { ...base, auth_server_metadata_url: "ftp://m" })).toBe("invalid");
+    expect(await mcp.add("alice", { ...base, auth_server_metadata_url: "not a url" })).toBe("invalid");
+    expect(await mcp.add("alice", { ...base, oauth: false, auth_server_metadata_url: "http://m" })).toBe("invalid");
+    expect(added).toEqual([]);
+
+    expect(await mcp.add("alice", { ...base, auth_server_metadata_url: "http://m/.well-known/x" })).toBe("ok");
+    const config = { type: "remote", url: "http://a", oauth: { auth_server_metadata_url: "http://m/.well-known/x" } };
+    expect(added).toEqual([{ name: "mine", config }]);
+    expect(fake.log.mcpAdds).toEqual([{ directory: "/ws", server: "mine", config }]);
+  });
+
   it("removes only a personal MCP", async () => {
     const fake = createFakeHost();
     const removed: unknown[] = [];

@@ -19,6 +19,8 @@ export type McpAuth = {
   mode: "auto" | "code";
 };
 
+const isHttpUrl = (value: string) => URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
+
 export function createMcpAccess(deps: {
   host: Pick<Host, "mcp" | "integration">;
   store: Pick<
@@ -197,16 +199,22 @@ export function createMcpAccess(deps: {
       return true;
     },
 
-    async add(userId: string, input: { name: string; url: string; oauth: boolean }) {
+    async add(
+      userId: string,
+      input: { name: string; url: string; oauth: boolean; auth_server_metadata_url?: string },
+    ) {
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(input.name)) return "invalid" as const;
-      const url = URL.canParse(input.url) ? new URL(input.url) : undefined;
-      if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return "invalid" as const;
+      if (!isHttpUrl(input.url)) return "invalid" as const;
+      const metadataUrl = input.auth_server_metadata_url;
+      if (metadataUrl !== undefined && (!input.oauth || !isHttpUrl(metadataUrl))) return "invalid" as const;
       if (viewFor(userId).personal.has(input.name)) return "exists" as const;
 
       const config = {
         type: "remote" as const,
         url: input.url,
-        ...(input.oauth ? { oauth: {} } : { oauth: false }),
+        ...(input.oauth
+          ? { oauth: metadataUrl ? { auth_server_metadata_url: metadataUrl } : {} }
+          : { oauth: false }),
       };
       deps.store.addUserMcpServer(userId, { name: input.name, config });
       const directory = deps.directoryOf(userId);

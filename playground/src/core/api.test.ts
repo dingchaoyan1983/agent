@@ -231,6 +231,16 @@ describe("addMcp", () => {
     await addMcp({ name: "mine", url: "http://a", oauth: true });
     expect(body).toBe('{"name":"mine","url":"http://a","oauth":true}');
   });
+
+  it("includes auth_server_metadata_url when given", async () => {
+    let body = "";
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      body = String(init.body);
+      return new Response(null, { status: 201 });
+    });
+    await addMcp({ name: "mine", url: "http://a", oauth: true, auth_server_metadata_url: "http://m" });
+    expect(body).toBe('{"name":"mine","url":"http://a","oauth":true,"auth_server_metadata_url":"http://m"}');
+  });
 });
 
 describe("setMcpDisabled", () => {

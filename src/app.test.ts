@@ -154,6 +154,32 @@ describe("routes", () => {
     });
   });
 
+  it("passes auth_server_metadata_url through and treats an empty one as absent", async () => {
+    const calls: unknown[] = [];
+    const mcp = {
+      list: async () => [],
+      add: async (_userId: string, input: unknown) => {
+        calls.push(input);
+        return "ok" as const;
+      },
+    };
+    await withServer(createApp(deps({ mcp } as any)), async (base) => {
+      const post = (body: unknown) =>
+        fetch(`${base}/mcp`, {
+          method: "POST",
+          headers: { cookie: "admin-token=good", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+      expect((await post({ name: "a", url: "http://a", auth_server_metadata_url: "http://m" })).status).toBe(201);
+      expect((await post({ name: "b", url: "http://b", auth_server_metadata_url: "" })).status).toBe(201);
+      expect(calls).toEqual([
+        { name: "a", url: "http://a", oauth: true, auth_server_metadata_url: "http://m" },
+        { name: "b", url: "http://b", oauth: true },
+      ]);
+    });
+  });
+
   it("does not delete a global MCP server", async () => {
     const mcp = { remove: async () => false };
     await withServer(createApp(deps({ mcp } as any)), async (base) => {

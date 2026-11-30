@@ -9,5 +9,6 @@
 - 授权行为依赖 SDK 的 Integration 实现，升级 SDK 时要复核 `integration.oauth.*`。
 - credential 存在 SDK 自己的存储里，网关无法直接读取或迁移。
 - Figma 这类拒绝 DCR 的提供方仍然要求预注册 `client_id`（可以写进 `config.oauth`），SDK 不会绕过这个限制。
+- 元数据发现不规范的提供方（例如在 RFC 8414 路径返回 HTML 而不是 404 或 JSON）会让 SDK 的发现中断，可在 `config.oauth.auth_server_metadata_url` 直接指定授权服务器元数据地址，SDK 会跳过发现。
 
 本 ADR 取代 `docs/adr/0002-gateway-owns-mcp-oauth-credentials.md` 中「网关持有 credential」的部分。

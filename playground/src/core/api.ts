@@ -74,7 +74,12 @@ export type McpStatus = {
   status: string;
 };
 
-export async function addMcp(input: { name: string; url: string; oauth: boolean }): Promise<void> {
+export async function addMcp(input: {
+  name: string;
+  url: string;
+  oauth: boolean;
+  auth_server_metadata_url?: string;
+}): Promise<void> {
   const res = await fetch("/mcp", {
     method: "POST",
     headers: { "content-type": "application/json" },

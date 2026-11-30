@@ -22,6 +22,10 @@ const McpAddBody = z.object({
   name: z.string().min(1),
   url: z.string().min(1),
   oauth: z.boolean().default(true),
+  auth_server_metadata_url: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined),
 });
 const McpDisabledBody = z.object({ disabled: z.boolean() });
 

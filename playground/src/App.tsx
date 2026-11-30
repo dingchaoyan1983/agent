@@ -49,7 +49,7 @@ export function App() {
   const [authAttempts, setAuthAttempts] = useState<Record<string, { attemptID: string; mode: "auto" | "code" }>>({});
   const [authCode, setAuthCode] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState({ name: "", url: "", oauth: true });
+  const [draft, setDraft] = useState({ name: "", url: "", oauth: true, auth_server_metadata_url: "" });
   const authTimers = useRef(new Map<string, number>());
   const [mcps, setMcps] = useState<McpStatus[]>([]);
   const [following, setFollowing] = useState(true);
@@ -128,9 +128,11 @@ export function App() {
 
   const saveMcp = async () => {
     try {
-      await addMcp(draft);
+      const { auth_server_metadata_url: metadataUrl, ...rest } = draft;
+      const trimmed = metadataUrl.trim();
+      await addMcp(draft.oauth && trimmed ? { ...rest, auth_server_metadata_url: trimmed } : rest);
       setAdding(false);
-      setDraft({ name: "", url: "", oauth: true });
+      setDraft({ name: "", url: "", oauth: true, auth_server_metadata_url: "" });
       void refreshMcp();
     } catch (err) {
       showError(err);
@@ -388,6 +390,13 @@ export function App() {
                 />
                 OAuth
               </label>
+              {draft.oauth && (
+                <input
+                  value={draft.auth_server_metadata_url}
+                  onChange={(e) => setDraft({ ...draft, auth_server_metadata_url: e.target.value })}
+                  placeholder="授权服务器元数据地址（可选）"
+                />
+              )}
               <button type="submit">保存</button>
               <button type="button" onClick={() => setAdding(false)}>
                 取消
