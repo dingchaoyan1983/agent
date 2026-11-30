@@ -11,8 +11,10 @@ import { createForms } from "./forms.ts";
 import { createMcpAccess } from "./mcp.ts";
 import { createApp } from "./app.ts";
 import { attachmentLimits } from "./attachments.ts";
+import { installOauthPageBrand } from "./oauth-page.ts";
 
 const config = loadConfig();
+installOauthPageBrand(config.OAUTH_PAGE_BRAND);
 const dataDir = resolve(config.DATA_DIR);
 mkdirSync(dataDir, { recursive: true });
 

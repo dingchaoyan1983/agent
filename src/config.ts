@@ -14,6 +14,11 @@ const schema = z
     MODEL_ID: z.string().min(1),
     ATTACHMENT_MAX_MB: z.coerce.number().positive().max(20, "SDK 单个附件上限为 20 MB").default(5),
     ATTACHMENT_MAX_COUNT: z.coerce.number().int().positive().max(20, "每条消息最多 20 个附件").default(4),
+    OAUTH_PAGE_BRAND: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => value || undefined),
   })
   .refine((c) => Object.hasOwn(table, c.MODEL_PROVIDER) && Object.hasOwn(table[c.MODEL_PROVIDER].models, c.MODEL_ID), {
     message: "MODEL_PROVIDER / MODEL_ID 不在 providers.ts 的白名单中",

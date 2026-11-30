@@ -1,0 +1,53 @@
+diff --git a/dist/chunks/space-yb20nhc3.js b/dist/chunks/space-yb20nhc3.js
+index 5e95b936cd91fc14f7e5b0ae3977dc192a4d91f6..fed16e8e17c9e683424416ac31c2312b8b858c54 100644
+--- a/dist/chunks/space-yb20nhc3.js
++++ b/dist/chunks/space-yb20nhc3.js
+@@ -10,6 +10,9 @@ __export(exports_page, {
+   error: () => error2,
+   success: () => success2
+ });
++// bv-agent: the brand name that replaces "OpenCode" on the authorization result page (see docs/adr/0005).
++var HOOK = Symbol.for("bv-agent.oauthPage");
++var brand = () => globalThis[HOOK] || "OpenCode";
+ function success2(options) {
+   const provider = options?.provider;
+   return renderDocument({
+@@ -17,7 +20,7 @@ function success2(options) {
+     body: renderCard({
+       status: "success",
+       headline: "Authorization successful",
+-      message: provider ? `OpenCode is now connected to ${escapeHtml(provider)}.` : "OpenCode is now authorized.",
++      message: provider ? `${escapeHtml(brand())} is now connected to ${escapeHtml(provider)}.` : `${escapeHtml(brand())} is now authorized.`,
+       footnote: "You can close this window."
+     }),
+     script: options?.autoClose === false ? undefined : AUTO_CLOSE_SCRIPT
+@@ -30,9 +33,9 @@ function error2(detail, options) {
+     body: renderCard({
+       status: "error",
+       headline: "Authorization failed",
+-      message: provider ? `OpenCode couldn't finish connecting to ${escapeHtml(provider)}.` : "OpenCode couldn't complete authorization.",
++      message: provider ? `${escapeHtml(brand())} couldn't finish connecting to ${escapeHtml(provider)}.` : `${escapeHtml(brand())} couldn't complete authorization.`,
+       detail,
+-      footnote: "Close this window and try again from OpenCode."
++      footnote: `Close this window and try again from ${brand()}.`
+     })
+   });
+ }
+@@ -51,7 +54,7 @@ function bootstrap2(options) {
+ function renderCard(input) {
+   const detail = input.detail?.trim();
+   return `<main class="card" id="oc-card" data-status="${input.status}" role="status" aria-live="polite">
+-      <div class="brand">${WORDMARK}</div>
++      <div class="brand">${globalThis[HOOK] ? `<span class="brand-name" style="font-size:1.25rem;font-weight:600;color:var(--oc-text-strong)">${escapeHtml(brand())}</span>` : WORDMARK}</div>
+       <div class="status" aria-hidden="true">
+         <span class="icon icon-pending">${ICON_SPINNER}</span>
+         <span class="icon icon-success">${ICON_CHECK}</span>
+@@ -70,7 +73,7 @@ function renderDocument(input) {
+     <meta charset="utf-8" />
+     <meta name="viewport" content="width=device-width, initial-scale=1" />
+     <meta name="robots" content="noindex" />
+-    <title>${escapeHtml(input.title)} · OpenCode</title>
++    <title>${escapeHtml(input.title)} · ${escapeHtml(brand())}</title>
+     <style>${STYLES}</style>
+   </head>
+   <body>

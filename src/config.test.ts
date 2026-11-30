@@ -37,4 +37,11 @@ describe("loadConfig", () => {
   it("rejects ATTACHMENT_MAX_MB above the SDK's 20 MB per-file cap", () => {
     expect(() => loadConfig({ ...valid, ATTACHMENT_MAX_MB: "21" })).toThrow();
   });
+
+  it("treats OAUTH_PAGE_BRAND as optional, trims it and ignores an empty value", () => {
+    expect(loadConfig(valid).OAUTH_PAGE_BRAND).toBeUndefined();
+    expect(loadConfig({ ...valid, OAUTH_PAGE_BRAND: "  OneSource Connect " }).OAUTH_PAGE_BRAND).toBe("OneSource Connect");
+    expect(loadConfig({ ...valid, OAUTH_PAGE_BRAND: "" }).OAUTH_PAGE_BRAND).toBeUndefined();
+    expect(loadConfig({ ...valid, OAUTH_PAGE_BRAND: "   " }).OAUTH_PAGE_BRAND).toBeUndefined();
+  });
 });
