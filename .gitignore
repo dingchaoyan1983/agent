@@ -3,4 +3,5 @@ data
 dist
 .env
 *.log
-.scratch/
+.scratch
+.playwright-mcp
