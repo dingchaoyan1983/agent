@@ -8,7 +8,7 @@ import { createHost } from "./host.ts";
 import { providers } from "./providers.ts";
 import { createSessions } from "./sessions.ts";
 import { createForms } from "./forms.ts";
-import { createMcpAccess } from "./mcp.ts";
+import { createMcpAccess, oauthRedirectUri } from "./mcp.ts";
 import { createApp } from "./app.ts";
 import { attachmentLimits } from "./attachments.ts";
 import { installOauthPageBrand } from "./oauth-page.ts";
@@ -34,7 +34,10 @@ const mcp = createMcpAccess({
   host,
   store,
   directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
+  redirectUri: oauthRedirectUri(config.PUBLIC_BASE_URL),
 });
+if (!oauthRedirectUri(config.PUBLIC_BASE_URL))
+  console.warn("PUBLIC_BASE_URL has an explicit port: MCP OAuth keeps the SDK's loopback redirect, which only works when the browser runs on this machine");
 const sessions = createSessions({
   host,
   mcp,

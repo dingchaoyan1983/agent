@@ -6,6 +6,7 @@ export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
   mcpList?: { name: string; status: string }[];
   integrations?: IntegrationSummary[];
+  oauthUrl?: string;
   failForms?: boolean;
   messages?: unknown[];
   message?: unknown;
@@ -31,6 +32,7 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     formsList: [] as string[],
     connects: [] as unknown[],
     mcpAdds: [] as unknown[],
+    oauthCompletes: [] as unknown[],
     disconnects: [] as unknown[],
     messageQueries: [] as unknown[],
     messageGets: [] as unknown[],
@@ -129,9 +131,11 @@ export function createFakeHost(options: FakeHostOptions = {}) {
     },
     integration: {
       list: async () => options.integrations ?? [],
-      oauthConnect: async () => ({ attemptID: "att_1", url: "http://auth/1", instructions: "", mode: "auto" }),
+      oauthConnect: async () => ({ attemptID: "att_1", url: options.oauthUrl ?? "http://auth/1", instructions: "", mode: "auto" }),
       oauthStatus: async () => ({ status: "pending" }),
-      oauthComplete: async () => {},
+      oauthComplete: async (input) => {
+        log.oauthCompletes.push(input);
+      },
       oauthCancel: async () => {},
     },
     messages: {

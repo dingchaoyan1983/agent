@@ -134,6 +134,41 @@ describe("routes", () => {
     });
   });
 
+  describe("OAuth callback route", () => {
+    const callback = (base: string, query = "code=c1&state=s1") => fetch(`${base}/mcp/oauth/callback?${query}`);
+
+    it("hands the browser callback to the MCP layer without an admin-token", async () => {
+      const queries: string[] = [];
+      const mcp = { authorizeCallback: async (query: string) => (queries.push(query), true) };
+      await withServer(createApp(deps({ mcp } as any)), async (base) => {
+        const res = await callback(base);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toContain("text/html");
+        expect(queries).toEqual(["?code=c1&state=s1"]);
+      });
+    });
+
+    it("answers 404 for an unknown or expired state, without echoing the query", async () => {
+      const mcp = { authorizeCallback: async () => false };
+      await withServer(createApp(deps({ mcp } as any)), async (base) => {
+        const res = await callback(base, "code=secret-code&state=nope");
+        expect(res.status).toBe(404);
+        expect(await res.text()).not.toContain("secret-code");
+      });
+    });
+
+    it("answers 400 when the SDK rejects the callback", async () => {
+      const mcp = {
+        authorizeCallback: async () => {
+          throw new Error("different sign-in");
+        },
+      };
+      await withServer(createApp(deps({ mcp } as any)), async (base) => {
+        expect((await callback(base)).status).toBe(400);
+      });
+    });
+  });
+
   it("adds a personal MCP server", async () => {
     const calls: unknown[] = [];
     const mcp = {

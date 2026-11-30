@@ -19,6 +19,16 @@ export type McpAuth = {
   mode: "auto" | "code";
 };
 
+export const OAUTH_CALLBACK_PATH = "/mcp/oauth/callback";
+const ATTEMPT_TTL_MS = 10 * 60_000;
+
+/**
+ * The redirect_uri to hand the SDK, or undefined to keep its loopback default. The SDK also binds any explicit
+ * port in redirect_uri on 127.0.0.1, which would collide with the gateway's own port, so only portless URLs qualify.
+ */
+export const oauthRedirectUri = (publicBaseUrl: string): string | undefined =>
+  URL.parse(publicBaseUrl)?.port === "" ? `${publicBaseUrl.replace(/\/+$/, "")}${OAUTH_CALLBACK_PATH}` : undefined;
+
 const isHttpUrl = (value: string) => URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
 
 export type McpAddInput = { name: string; url: string; oauth: boolean; auth_server_metadata_url?: string };
@@ -52,7 +62,15 @@ export function createMcpAccess(deps: {
     | "listMcpDisabled"
   >;
   directoryOf: (userId: string) => string | undefined;
+  /** Public URL the authorization server redirects the browser to; unset keeps the SDK's loopback default. */
+  redirectUri?: string;
 }) {
+  const pending = new Map<string, { userId: string; name: string; attemptID: string; expires: number }>();
+  const forgetExpired = () => {
+    const now = Date.now();
+    for (const [state, entry] of pending) if (entry.expires <= now) pending.delete(state);
+  };
+
   const viewFor = (userId: string) => {
     const personalServers = deps.store.listUserMcpServers(userId);
     const personal = new Set(personalServers.map((server) => server.name));
@@ -70,17 +88,35 @@ export function createMcpAccess(deps: {
   const disconnectQuietly = (directory: string, name: string) =>
     deps.host.mcp.disconnect({ directory, server: name }).catch(() => {});
 
+  const withRedirect = (config: McpConfig): McpConfig => {
+    if (!deps.redirectUri || config.type !== "remote" || config.oauth === false) return config;
+    return { ...config, oauth: { redirect_uri: deps.redirectUri, ...config.oauth } } as McpConfig;
+  };
+
   const ensureAdded = async (directory: string, server: { name: string; config: McpConfig }) => {
     await deps.host.mcp.add({
       directory,
       server: server.name,
-      config: server.config as McpConfig,
+      config: withRedirect(server.config as McpConfig),
     });
   };
 
   const integrationFor = async (directory: string, name: string) => {
     const integrations = await deps.host.integration.list(directory);
     return integrations.find((entry) => entry.metadata?.source === "mcp" && entry.name === name);
+  };
+
+  const completeAttempt = async (userId: string, name: string, attemptID: string, code?: string) => {
+    const directory = deps.directoryOf(userId);
+    const integration = directory ? await integrationFor(directory, name) : undefined;
+    if (!directory || !integration) return false;
+    await deps.host.integration.oauthComplete({
+      directory,
+      integrationID: integration.id,
+      attemptID,
+      ...(code === undefined ? {} : { code }),
+    });
+    return true;
   };
 
   return {
@@ -164,6 +200,9 @@ export function createMcpAccess(deps: {
         integrationID: integration.id,
         methodID: method.id,
       });
+      forgetExpired();
+      const state = URL.parse(attempt.url)?.searchParams.get("state");
+      if (state) pending.set(state, { userId, name, attemptID: attempt.attemptID, expires: Date.now() + ATTEMPT_TTL_MS });
       return {
         attemptID: attempt.attemptID,
         url: attempt.url,
@@ -184,16 +223,19 @@ export function createMcpAccess(deps: {
     },
 
     async authorizeComplete(userId: string, name: string, attemptID: string, code?: string) {
-      const directory = deps.directoryOf(userId);
-      const integration = directory ? await integrationFor(directory, name) : undefined;
-      if (!directory || !integration) return false;
-      await deps.host.integration.oauthComplete({
-        directory,
-        integrationID: integration.id,
-        attemptID,
-        ...(code === undefined ? {} : { code }),
-      });
-      return true;
+      return completeAttempt(userId, name, attemptID, code);
+    },
+
+    /** Hands the browser's callback to the SDK; `query` is the callback's query string. False when its state is unknown, expired or already used. */
+    async authorizeCallback(query: string): Promise<boolean> {
+      forgetExpired();
+      if (!deps.redirectUri) return false;
+      const callbackUrl = `${deps.redirectUri}${query}`;
+      const state = URL.parse(callbackUrl)?.searchParams.get("state");
+      const entry = state ? pending.get(state) : undefined;
+      if (!state || !entry) return false;
+      pending.delete(state);
+      return completeAttempt(entry.userId, entry.name, entry.attemptID, callbackUrl);
     },
 
     async authorizeCancel(userId: string, name: string, attemptID: string) {

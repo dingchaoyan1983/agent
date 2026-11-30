@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeHost } from "../test/helpers/fake-host.ts";
-import { createMcpAccess, type McpAccess } from "./mcp.ts";
+import { createMcpAccess, oauthRedirectUri, type McpAccess } from "./mcp.ts";
+import type { IntegrationSummary } from "./host.ts";
 import type { McpServer } from "./store.ts";
 
 const server = (name = "a", url = "http://a"): McpServer => ({
@@ -295,5 +296,87 @@ describe("createMcpAccess", () => {
     const mcp = make(fake, storeStub({ listMcpServers: () => [server()] }));
 
     expect(await mcp.list("alice")).toMatchObject([{ name: "a", authorized: false, status: "needs_auth" }]);
+  });
+
+  describe("OAuth callback", () => {
+    it("only builds a redirect_uri from a public URL without an explicit port", () => {
+      expect(oauthRedirectUri("https://gw.example.com/api/agent")).toBe("https://gw.example.com/api/agent/mcp/oauth/callback");
+      expect(oauthRedirectUri("https://gw.example.com/api/agent/")).toBe("https://gw.example.com/api/agent/mcp/oauth/callback");
+      expect(oauthRedirectUri("http://localhost:4400")).toBeUndefined();
+      expect(oauthRedirectUri("not a url")).toBeUndefined();
+    });
+
+    const REDIRECT = "https://gw.example.com/api/agent/mcp/oauth/callback";
+    const integration: IntegrationSummary = {
+      id: "mcp_1",
+      name: "a",
+      metadata: { source: "mcp" },
+      methods: [{ id: "login", type: "oauth", label: "a" }],
+      connections: [],
+    };
+    const withRedirect = (fake: ReturnType<typeof createFakeHost>, servers: McpServer[] = [server()]) =>
+      createMcpAccess({
+        host: fake.host,
+        store: storeStub({ listMcpServers: () => servers }),
+        directoryOf: () => "/ws",
+        redirectUri: REDIRECT,
+      });
+
+    it("injects the public redirect_uri into every oauth server, keeping an explicit one", async () => {
+      const fake = createFakeHost();
+      const mcp = withRedirect(fake, [
+        { name: "a", config: { type: "remote", url: "http://a", oauth: { auth_server_metadata_url: "http://meta" } } },
+        { name: "b", config: { type: "remote", url: "http://b", oauth: { redirect_uri: "https://own/cb" } } },
+        { name: "c", config: { type: "remote", url: "http://c", oauth: false } },
+      ]);
+
+      await mcp.prepare("alice", "/ws");
+
+      expect(fake.log.mcpAdds.map((add: any) => add.config.oauth)).toEqual([
+        { redirect_uri: REDIRECT, auth_server_metadata_url: "http://meta" },
+        { redirect_uri: "https://own/cb" },
+        false,
+      ]);
+    });
+
+    it("completes the attempt with the full callback URL, once", async () => {
+      const fake = createFakeHost({ integrations: [integration], oauthUrl: "http://auth/1?state=s1" });
+      const mcp = withRedirect(fake);
+      await mcp.authorize("alice", "a");
+      const query = "?code=c1&state=s1";
+      const callback = `${REDIRECT}${query}`;
+
+      expect(await mcp.authorizeCallback(query)).toBe(true);
+      expect(fake.log.oauthCompletes).toEqual([
+        { directory: "/ws", integrationID: "mcp_1", attemptID: "att_1", code: callback },
+      ]);
+      expect(await mcp.authorizeCallback(query)).toBe(false);
+      expect(fake.log.oauthCompletes).toHaveLength(1);
+    });
+
+    it("ignores a callback whose state is unknown", async () => {
+      const fake = createFakeHost({ integrations: [integration], oauthUrl: "http://auth/1?state=s1" });
+      const mcp = withRedirect(fake);
+      await mcp.authorize("alice", "a");
+
+      expect(await mcp.authorizeCallback("?code=c1&state=other")).toBe(false);
+      expect(await mcp.authorizeCallback("?code=c1")).toBe(false);
+      expect(fake.log.oauthCompletes).toEqual([]);
+    });
+
+    it("drops an attempt that was not finished in time", async () => {
+      vi.useFakeTimers();
+      try {
+        const fake = createFakeHost({ integrations: [integration], oauthUrl: "http://auth/1?state=s1" });
+        const mcp = withRedirect(fake);
+        await mcp.authorize("alice", "a");
+
+        vi.advanceTimersByTime(11 * 60_000);
+
+        expect(await mcp.authorizeCallback("?code=c1&state=s1")).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

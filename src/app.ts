@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser, type Verify } from "./auth.ts";
 import { AttachmentBody, bodyLimit, PREVIEW_TEXT_BYTES, previewType, toPromptFiles, type AttachmentLimits } from "./attachments.ts";
 import type { Forms, FormResult } from "./forms.ts";
-import type { McpAccess } from "./mcp.ts";
+import { OAUTH_CALLBACK_PATH, type McpAccess } from "./mcp.ts";
 import type { MessageType } from "./host.ts";
 import type { createSessions } from "./sessions.ts";
 import type { createWorkspaces } from "./workspace.ts";
@@ -56,6 +56,7 @@ export type AppDeps = {
     | "authorizeStatus"
     | "authorizeComplete"
     | "authorizeCancel"
+    | "authorizeCallback"
     | "setDisabled"
     | "add"
     | "remove"
@@ -82,6 +83,22 @@ export function createApp(deps: AppDeps) {
 
   router.get("/mcp", auth, async (ctx) => {
     ctx.body = { data: await deps.mcp.list(ctx.state.userId) };
+  });
+
+  // Reached by the browser after the authorization server redirects back, so it carries no admin-token;
+  // the unguessable one-time `state` is what ties the request to an attempt.
+  router.get(OAUTH_CALLBACK_PATH, async (ctx) => {
+    const page = (status: number, text: string) => {
+      ctx.status = status;
+      ctx.type = "text/html; charset=utf-8";
+      ctx.body = `<!doctype html><meta charset="utf-8"><title>MCP</title><p>${text}</p>`;
+    };
+    try {
+      if (await deps.mcp.authorizeCallback(ctx.search)) return page(200, "已收到授权结果，请回到应用查看状态，可关闭此页。");
+      page(404, "授权请求不存在或已过期，请回到应用重新发起授权。");
+    } catch {
+      page(400, "授权结果无法处理，请回到应用重新发起授权。");
+    }
   });
 
   const mcpAddRoute =
