@@ -56,11 +56,11 @@ _避免_：超级用户、运维
 _避免_：刷新、热更新、provision（那是首次创建 Workspace）
 
 **Credential**：
-MCP Server 完成 OAuth 后由 SDK 的 Integration 保存的授权结果。网关只读取其状态，不再持有密文。
+用户完成某个 MCP Server 的 OAuth 后获得的授权结果，仅归该用户使用；全局 MCP Server 的 Credential 同样各自归属。
 _避免_：token、secret
 
 **授权**：
-用户在浏览器中同意一次 MCP Server 的 OAuth 请求。由 SDK 的 Integration attempt 管理，网关只负责发起和轮询。
+用户在浏览器中同意一次 MCP Server 的 OAuth 请求。每次授权只影响该用户对该 MCP Server 的授权状态。
 _避免_：登录
 
 **授权结果页**：

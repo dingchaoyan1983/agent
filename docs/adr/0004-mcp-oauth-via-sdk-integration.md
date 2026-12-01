@@ -12,3 +12,5 @@
 - 元数据发现不规范的提供方（例如在 RFC 8414 路径返回 HTML 而不是 404 或 JSON）会让 SDK 的发现中断，可在 `config.oauth.auth_server_metadata_url` 直接指定授权服务器元数据地址，SDK 会跳过发现。
 
 本 ADR 取代 `docs/adr/0002-gateway-owns-mcp-oauth-credentials.md` 中「网关持有 credential」的部分。
+
+SDK 仍按 `name` 和 `url` 生成 Integration ID；网关改为传入按用户和条目派生的 SDK 注册名，见 [ADR 0006](0006-isolate-mcp-oauth-credentials.md)。

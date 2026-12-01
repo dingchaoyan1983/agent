@@ -35,6 +35,20 @@ describe("MCP against the real SDK", () => {
           status: "connected",
         },
       ]);
+
+      const names = ["_bv1_fixture_a", "_bv1_fixture_b"];
+      for (const [index, name] of names.entries()) {
+        await host.mcp.add({ directory: dir, server: name, config: { type: "remote", url: fake.url, disabled: index === 1 } });
+      }
+      const registered = await host.mcp.list(dir);
+      const integrations = await host.integration.list(dir);
+      const ids = names.map((name) => registered.find((entry) => entry.name === name)?.integrationID);
+      expect(new Set(ids).size).toBe(2);
+      expect(registered).toContainEqual({ name: names[1], status: "disabled", integrationID: ids[1] });
+      for (const [index, name] of names.entries()) {
+        expect(ids[index]).toEqual(expect.any(String));
+        expect(integrations).toContainEqual(expect.objectContaining({ name, id: ids[index] }));
+      }
     } finally {
       await host.close();
       store.close();

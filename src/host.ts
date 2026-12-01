@@ -126,7 +126,7 @@ export type Host = {
     add(input: { directory: string; server: string; config: McpConfig }): Promise<void>;
     connect(input: { directory: string; server: string }): Promise<McpOutcome>;
     disconnect(input: { directory: string; server: string }): Promise<void>;
-    list(directory: string): Promise<{ name: string; status: string }[]>;
+    list(directory: string): Promise<{ name: string; status: string; integrationID?: string }[]>;
   };
   integration: {
     list(directory: string): Promise<IntegrationSummary[]>;
@@ -236,7 +236,11 @@ export function adaptSdk(sdk: Sdk): Host {
       },
       async list(directory) {
         const { data } = await sdk.mcp.list({ location: { directory } });
-        return data.map((entry) => ({ name: entry.name, status: entry.status.status }));
+        return data.map(({ name, status, integrationID }) => ({
+          name,
+          status: status.status,
+          ...(integrationID === undefined ? {} : { integrationID }),
+        }));
       },
       async disconnect({ directory, server }) {
         await sdk.mcp.disconnect({ server, location: { directory } });

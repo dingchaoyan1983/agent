@@ -4,7 +4,7 @@ import type { Host, HostEvent, IntegrationSummary, McpOutcome } from "../../src/
 // concurrent subscribers here compete for events. Emit one terminal event per Run a test starts.
 export type FakeHostOptions = {
   mcp?: Record<string, McpOutcome>;
-  mcpList?: { name: string; status: string }[];
+  mcpList?: Awaited<ReturnType<Host["mcp"]["list"]>>;
   integrations?: IntegrationSummary[];
   oauthUrl?: string;
   failForms?: boolean;

@@ -3,7 +3,7 @@ import { adaptSdk } from "./host.ts";
 
 type Status = { status: string; error?: string } | null;
 
-const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "connect" | "list" } = {}) => {
+const stub = (o: { events?: unknown[]; status?: Status; integrationID?: string; throwOn?: "add" | "connect" | "list" } = {}) => {
   const calls = {
     subscribe: [] as any[],
     create: [] as any[],
@@ -85,7 +85,7 @@ const stub = (o: { events?: unknown[]; status?: Status; throwOn?: "add" | "conne
       list: async (input: any) => {
         if (o.throwOn === "list") throw new Error("list boom");
         calls.list.push(input);
-        return { data: status ? [{ name: "s", status }] : [] };
+        return { data: status ? [{ name: "s", status, integrationID: o.integrationID }] : [] };
       },
     },
     integration: {
@@ -236,6 +236,13 @@ describe("adaptSdk", () => {
     expect(calls.add).toEqual([
       { server: "s", location, config: { type: "remote", url: "http://s.local/mcp" } },
     ]);
+  });
+
+  it("preserves the SDK's MCP integration ID only when present", async () => {
+    expect(await stub({ integrationID: "mcp_1" }).host.mcp.list("/ws/alice")).toStrictEqual([
+      { name: "s", status: "connected", integrationID: "mcp_1" },
+    ]);
+    expect(await stub().host.mcp.list("/ws/alice")).toStrictEqual([{ name: "s", status: "connected" }]);
   });
 
   it("maps the integration list and starts an OAuth attempt", async () => {
