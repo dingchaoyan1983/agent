@@ -14,6 +14,7 @@ const env = {
   PUBLIC_BASE_URL: "http://localhost:4400",
   MODEL_PROVIDER: "dmxapi",
   MODEL_ID: "deepseek-v4.1-flash-1017",
+  GATEWAY_URL: "http://localhost:4400",
   ...process.env,
 };
 
