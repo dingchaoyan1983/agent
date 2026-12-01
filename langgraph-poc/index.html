@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>LangGraph Agent 原型</title>
+<style>
+  body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; color: #172033; }
+  textarea { display: block; width: 100%; box-sizing: border-box; margin: .4rem 0; font: inherit; }
+  button { padding: .4rem .8rem; font: inherit; }
+  fieldset { margin: .8rem 0; padding: .6rem 1rem; border: 1px solid #b8c5d6; border-radius: .4rem; }
+  label { display: block; margin: .2rem 0; }
+  pre { background: #f0f3f7; padding: .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #messages { white-space: pre-wrap; }
+  #status { font-weight: 600; }
+</style>
+<main>
+  <h1>LangGraph Agent 原型</h1>
+  <p>默认任务演示 Agent 加载 Skill、打开 Questions 表单，并在收到答案后继续。输入「读取项目简介」可试普通工具调用。</p>
+  <form id="prompt">
+    <label for="message">给 Agent 的任务</label>
+    <textarea id="message" required maxlength="4000" rows="3">请帮我写一份 OSC API 对接方案，先确认技术栈和关注点。</textarea>
+    <button id="start">开始新会话</button>
+  </form>
+  <p id="status" role="status">就绪</p>
+  <div id="messages" aria-live="polite"></div>
+  <form id="questions" hidden>
+    <h2 id="form-title"></h2>
+    <div id="fields"></div>
+    <button>提交答案并继续</button>
+  </form>
+  <details open><summary>收到的事件</summary><pre id="events"></pre></details>
+</main>
+<script type="module">
+  const prompt = document.querySelector('#prompt');
+  const start = document.querySelector('#start');
+  const questions = document.querySelector('#questions');
+  const submit = questions.querySelector('button');
+  const status = document.querySelector('#status');
+  const messages = document.querySelector('#messages');
+  const events = document.querySelector('#events');
+  let pending;
+
+  function renderForm(form) {
+    pending = form;
+    document.querySelector('#form-title').textContent = form.title;
+    const groups = form.fields.map((field) => {
+      const group = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = field.label + (field.type === 'multiselect' ? '（可多选）' : '');
+      group.append(legend);
+      function addOption(option) {
+        const label = document.createElement('label');
+        const input = document.createElement('input');
+        input.type = field.type === 'multiselect' ? 'checkbox' : 'radio';
+        input.name = field.key;
+        input.value = option.value;
+        input.required = input.type === 'radio';
+        label.append(input, ` ${option.label}`);
+        group.append(label);
+        return input;
+      }
+      for (const option of field.options) addOption(option);
+      if (field.custom) {
+        const other = field.type === 'string' ? addOption({ value: '', label: '其他' }) : undefined;
+        const text = document.createElement('input');
+        text.type = 'text';
+        text.maxLength = 500;
+        text.setAttribute('aria-label', `${field.label}：自定义答案`);
+        text.placeholder = '填写自定义答案';
+        if (other) text.addEventListener('input', () => { other.checked = true; });
+        group.append(text);
+      }
+      return group;
+    });
+    document.querySelector('#fields').replaceChildren(...groups);
+    questions.hidden = false;
+  }
+
+  function receive(event) {
+    const { type, data } = event;
+    events.textContent += `${JSON.stringify(event)}\n`;
+    if (type === 'run.started') status.textContent = `执行中（${data.model}）`;
+    if (type === 'assistant.message') {
+      const message = document.createElement('p');
+      message.textContent = data.text;
+      messages.append(message);
+    }
+    if (type === 'form.created') renderForm(data);
+    if (type === 'form.replied') { questions.hidden = true; pending = undefined; }
+    if (type === 'run.waiting') status.textContent = '已暂停，等待回答';
+    if (type === 'run.completed') status.textContent = '已完成';
+    if (type === 'run.failed') status.textContent = data.message;
+  }
+
+  async function turn(input) {
+    start.disabled = submit.disabled = true;
+    status.textContent = '执行中…';
+    try {
+      const response = await fetch('/turn', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      let buffer = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        buffer += chunk;
+        let newline;
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          receive(JSON.parse(buffer.slice(0, newline)));
+          buffer = buffer.slice(newline + 1);
+        }
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      start.disabled = submit.disabled = false;
+    }
+  }
+
+  prompt.addEventListener('submit', (event) => {
+    event.preventDefault();
+    pending = undefined;
+    messages.replaceChildren();
+    events.textContent = '';
+    questions.hidden = true;
+    void turn({ message: document.querySelector('#message').value });
+  });
+  questions.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!pending) return;
+    const answer = Object.fromEntries(pending.fields.map((field, index) => {
+      const group = document.querySelector('#fields').children[index];
+      const selected = [...group.querySelectorAll('input:checked')].map((element) => element.value);
+      const custom = group.querySelector('input[type="text"]')?.value.trim();
+      if (field.type === 'multiselect' && custom) selected.push(custom);
+      const value = field.type === 'multiselect' ? selected : selected[0] || custom;
+      return [field.key, value];
+    }));
+    void turn({ threadId: pending.threadId, formId: pending.formId, answer });
+  });
+</script>
+</html>

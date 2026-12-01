@@ -1,5 +1,6 @@
 packages:
   - playground
+  - langgraph-poc
 
 allowBuilds:
   '@parcel/watcher': true
