@@ -50,94 +50,71 @@ describe("validateAnswer", () => {
   });
 });
 
-const run = { userId: "alice", sessionId: "ses_1" };
+const form = {
+  id: "frm_1",
+  sessionID: "ses_1",
+  title: "Questions",
+  fields: [{ key: "q0", type: "string", options: [{ value: "README.md" }], custom: false }],
+};
 
-const formCreated = (id = "frm_1") => ({
-  type: "form.created",
-  data: {
-    form: {
-      id,
-      sessionID: "ses_1",
-      fields: [{ key: "q0", type: "string", options: [{ value: "README.md" }], custom: false }],
-    },
-  },
-});
+const ownsSession = async (userId: string, sessionId: string) => userId === "alice" && sessionId === "ses_1";
 
 const setup = (options: FakeHostOptions = {}) => {
-  const fake = createFakeHost(options);
-  return { log: fake.log, forms: createForms({ host: fake.host }) };
+  const fake = createFakeHost({ forms: [form], ...options });
+  return { log: fake.log, forms: createForms({ host: fake.host, ownsSession }) };
 };
 
 describe("createForms", () => {
-  it("reads the pending Forms from the host, which outlive this module's copy", async () => {
-    const pending = [{ id: "frm_1", title: "Questions", fields: [] }];
-    const { log, forms } = setup({ forms: pending });
-    expect(await forms.pending("ses_1")).toEqual(pending);
+  it("reads the pending Forms from the host", async () => {
+    const { log, forms } = setup();
+    expect(await forms.pending("ses_1")).toEqual([form]);
     expect(log.formsList).toEqual(["ses_1"]);
   });
-  it("replies to a pending Form and forwards the validated answer to the host", async () => {
+
+  it("replies to a Form that only the host registry lists", async () => {
     const { log, forms } = setup();
-    forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "ok" });
     expect(log.replies).toEqual([{ sessionId: "ses_1", formId: "frm_1", answer: { q0: "README.md" } }]);
   });
 
-  it("cancels a pending Form with a message", async () => {
+  it("cancels a Form with a message", async () => {
     const { log, forms } = setup();
-    forms.observe(formCreated(), run);
     expect(await forms.cancel("alice", "ses_1", "frm_1", "不需要了")).toEqual({ kind: "ok" });
     expect(log.cancels).toEqual([{ sessionId: "ses_1", formId: "frm_1", message: "不需要了" }]);
   });
 
   it("adds a message when a cancel has none, so the SDK ends the Run normally", async () => {
     const { log, forms } = setup();
-    forms.observe(formCreated(), run);
     await forms.cancel("alice", "ses_1", "frm_1");
     expect(log.cancels).toEqual([{ sessionId: "ses_1", formId: "frm_1", message: "User cancelled this question" }]);
   });
 
   it("rejects an answer that does not match the Form, without calling the host", async () => {
     const { log, forms } = setup();
-    forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "other.md" })).toEqual({ kind: "invalid-answer" });
     expect(log.replies).toEqual([]);
   });
 
-  it("returns not-found for another user, another session or an unknown Form", async () => {
+  it("returns not-found for another user, another session or a Form the registry does not list", async () => {
     const { log, forms } = setup();
-    forms.observe(formCreated(), run);
     expect(await forms.reply("bob", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
     expect(await forms.reply("alice", "ses_2", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
     expect(await forms.reply("alice", "ses_1", "frm_x", { q0: "README.md" })).toEqual({ kind: "not-found" });
     expect(await forms.cancel("bob", "ses_1", "frm_1")).toEqual({ kind: "not-found" });
+    expect(await forms.cancel("alice", "ses_1", "frm_x")).toEqual({ kind: "not-found" });
     expect(log.replies).toEqual([]);
     expect(log.cancels).toEqual([]);
   });
 
-  it.each(["form.replied", "form.cancelled"])("forgets a Form once the host reports %s", async (type) => {
-    const { forms } = setup();
-    forms.observe(formCreated(), run);
-    forms.observe({ type, data: { id: "frm_1", sessionID: "ses_1" } }, run);
-    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
-  });
-
-  it("clear forgets only that Session's Forms", async () => {
-    const { forms } = setup();
-    forms.observe(formCreated("frm_1"), run);
-    forms.observe(formCreated("frm_2"), { userId: "alice", sessionId: "ses_2" });
-    forms.clear("ses_1");
-    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
-    expect((await forms.reply("alice", "ses_2", "frm_2", { q0: "README.md" })).kind).toBe("ok");
-  });
-
-  it("ignores events that are not about Forms", () => {
-    const { forms } = setup();
-    expect(() => forms.observe({ type: "session.text.delta", data: { sessionID: "ses_1", delta: "a" } }, run)).not.toThrow();
+  it("does not ask the registry about a Session the user does not own", async () => {
+    const { log, forms } = setup();
+    await forms.reply("bob", "ses_1", "frm_1", { q0: "README.md" });
+    await forms.cancel("alice", "ses_2", "frm_1");
+    expect(log.formsList).toEqual([]);
   });
 
   it("maps a host failure to conflict for both reply and cancel", async () => {
     const { forms } = setup({ failForms: true });
-    forms.observe(formCreated(), run);
     expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "conflict" });
     expect(await forms.cancel("alice", "ses_1", "frm_1")).toEqual({ kind: "conflict" });
   });

@@ -1,19 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { createSessions, sessionOf, type SendResult } from "./sessions.ts";
-import { createForms, type Forms } from "./forms.ts";
 import type { McpAccess } from "./mcp.ts";
 import { createFakeHost, type FakeHost } from "../test/helpers/fake-host.ts";
 
 const ready = {} as const;
 
-const makeSessions = (
-  fake: FakeHost,
-  over: { mcp?: Pick<McpAccess, "prepare">; forms?: Pick<Forms, "observe" | "clear"> } = {},
-) =>
+const makeSessions = (fake: FakeHost, over: { mcp?: Pick<McpAccess, "prepare"> } = {}) =>
   createSessions({
     host: fake.host,
     mcp: over.mcp ?? { prepare: async () => {} },
-    forms: over.forms ?? createForms({ host: fake.host }),
     model: { providerID: "p", id: "m" },
     directoryOf: () => "/ws/alice",
   });
@@ -38,23 +33,31 @@ const collect = async (body: NodeJS.ReadableStream) => {
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
 
-const formCreated = (id = "frm_1", sessionID = "ses_1") => ({
-  type: "form.created",
-  data: {
-    form: {
-      id,
-      sessionID,
-      fields: [{ key: "q0", type: "string", options: [{ value: "README.md" }], custom: false }],
-      metadata: { kind: "question" },
-    },
-  },
-});
-
 describe("sessionOf", () => {
   it("reads sessionID from data or from data.form", () => {
     expect(sessionOf({ type: "x", data: { sessionID: "a" } })).toBe("a");
     expect(sessionOf({ type: "x", data: { form: { sessionID: "b" } } })).toBe("b");
     expect(sessionOf({ type: "x", data: {} })).toBeUndefined();
+  });
+});
+
+describe("owns", () => {
+  it("is true only for a Session in the user's Workspace", async () => {
+    expect(await makeSessions(createFakeHost()).owns("alice", "ses_1")).toBe(true);
+    expect(await makeSessions(foreign()).owns("alice", "ses_1")).toBe(false);
+    expect(await makeSessions(createFakeHost({ session: "missing" })).owns("alice", "ses_1")).toBe(false);
+  });
+
+  it("is false without a Workspace, without asking the host", async () => {
+    const fake = createFakeHost();
+    const sessions = createSessions({
+      host: fake.host,
+      mcp: { prepare: async () => {} },
+      model: { providerID: "p", id: "m" },
+      directoryOf: () => undefined,
+    });
+    expect(await sessions.owns("alice", "ses_1")).toBe(false);
+    expect(fake.log.sessionGet).toEqual([]);
   });
 });
 
@@ -71,7 +74,6 @@ describe("create", () => {
     const sessions = createSessions({
       host: fake.host,
       mcp: { prepare: async () => {} },
-      forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
     });
@@ -127,33 +129,6 @@ describe("run", () => {
     fake.emit(done);
     await collect((await open(makeSessions(fake))).body);
     expect(fake.log.prompts).toEqual([{ sessionId: "ses_1", text: "hi", files: [] }]);
-  });
-});
-
-describe("Forms during a Run", () => {
-  it("hands a created Form to the forms module while the Run is open", async () => {
-    const fake = createFakeHost();
-    const forms = createForms({ host: fake.host });
-    const sse = await open(makeSessions(fake, { forms }));
-    fake.emit(formCreated());
-    await tick();
-    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "ok" });
-    expect(fake.log.replies).toEqual([{ sessionId: "ses_1", formId: "frm_1", answer: { q0: "README.md" } }]);
-    fake.emit(done);
-    fake.end();
-    await collect(sse.body);
-  });
-
-  it("clears the Run's Forms when the Run ends", async () => {
-    const fake = createFakeHost();
-    const forms = createForms({ host: fake.host });
-    const sse = await open(makeSessions(fake, { forms }));
-    fake.emit(formCreated());
-    await tick();
-    fake.emit(done);
-    fake.end();
-    await collect(sse.body);
-    expect(await forms.reply("alice", "ses_1", "frm_1", { q0: "README.md" })).toEqual({ kind: "not-found" });
   });
 });
 
@@ -360,7 +335,6 @@ describe("list", () => {
     const sessions = createSessions({
       host: fake.host,
       mcp: { prepare: async () => {} },
-      forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
     });
@@ -415,7 +389,6 @@ describe("events", () => {
     const sessions = createSessions({
       host: fake.host,
       mcp: { prepare: async () => {} },
-      forms: createForms({ host: fake.host }),
       model: { providerID: "p", id: "m" },
       directoryOf: () => undefined,
     });

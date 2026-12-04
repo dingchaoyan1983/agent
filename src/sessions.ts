@@ -1,7 +1,6 @@
 import type { Host, HostEvent, MessageQuery, SessionQuery } from "./host.ts";
 import type { McpAccess } from "./mcp.ts";
 import { openSse } from "./sse.ts";
-import type { Forms } from "./forms.ts";
 import type { PromptFile } from "./attachments.ts";
 
 const TERMINAL = new Set(["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
@@ -38,7 +37,6 @@ export type SendResult =
 export function createSessions(deps: {
   host: Pick<Host, "events" | "sessions" | "messages">;
   mcp: Pick<McpAccess, "prepare">;
-  forms: Pick<Forms, "observe" | "clear">;
   model: { providerID: string; id: string };
   directoryOf: (userId: string) => string | undefined;
 }) {
@@ -67,7 +65,6 @@ export function createSessions(deps: {
             const { value: event, done } = await events.next();
             if (done) break;
             if (sessionOf(event) !== sessionId) continue;
-            deps.forms.observe(event, { userId, sessionId });
             sse.send(event);
             if (TERMINAL.has(event.type)) break;
           }
@@ -78,7 +75,6 @@ export function createSessions(deps: {
         console.error("prompt failed:", err);
       } finally {
         local.abort();
-        deps.forms.clear(sessionId);
         runningSessions.delete(sessionId);
         sse.close();
       }
@@ -112,6 +108,10 @@ export function createSessions(deps: {
     },
 
     send,
+
+    async owns(userId: string, sessionId: string) {
+      return (await owned(userId, sessionId)) !== undefined;
+    },
 
     async list(userId: string, query: SessionQuery) {
       const directory = deps.directoryOf(userId);

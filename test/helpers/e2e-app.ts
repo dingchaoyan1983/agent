@@ -62,7 +62,6 @@ export async function startE2eApp() {
   const host = await createHost({ isolatedHome: join(root, "home"), providers, tools: DISABLED_TOOLS });
   const store = openStore(":memory:");
   const workspaces = createWorkspaces({ rootDir: join(root, "users"), skillsDir });
-  const forms = createForms({ host });
   const mcp = createMcpAccess({
     host,
     store,
@@ -71,10 +70,10 @@ export async function startE2eApp() {
   const sessions = createSessions({
     host,
     mcp,
-    forms,
     model,
     directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
   });
+  const forms = createForms({ host, ownsSession: sessions.owns });
   const app = createApp({
     verify: async (token) => (token.startsWith("good-") ? { userId: token.slice("good-".length) } : null),
     workspaces,

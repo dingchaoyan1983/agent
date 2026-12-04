@@ -29,7 +29,6 @@ const workspaces = createWorkspaces({
   rootDir: join(dataDir, "users"),
   skillsDir: "skills",
 });
-const forms = createForms({ host });
 const mcp = createMcpAccess({
   host,
   store,
@@ -41,10 +40,10 @@ if (!oauthRedirectUri(config.PUBLIC_BASE_URL))
 const sessions = createSessions({
   host,
   mcp,
-  forms,
   model: { providerID: config.MODEL_PROVIDER, id: config.MODEL_ID },
   directoryOf: (userId) => workspaces.existingDirectoryFor(userId),
 });
+const forms = createForms({ host, ownsSession: sessions.owns });
 
 const app = createApp({
   verify: createVerifier(config.BACKEND_ME_URL),
