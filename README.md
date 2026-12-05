@@ -1,6 +1,6 @@
-# bv-agent
+# opencode-agent
 
-bv-agent 是面向 standard-api 的对话式 Agent 网关。它为每个用户管理独立的 Workspace 和 Session，并提供 MCP Server 管理、OAuth 授权、附件与实时事件流等能力。Agent 由 Host 驱动，目前使用 OpenCode SDK。
+opencode-agent 是一个对话式 Agent网关，由于agent的server端部署，然后通过server端agent，通过自己的mcp对自己的资源做各种操作，和集成公司内部的知识库。它为每个用户管理独立的 Workspace 和 Session，并提供 MCP Server 管理、OAuth 授权、附件与实时事件流等能力。Agent 由 Host 驱动，目前使用 OpenCode SDK。
 
 ## 功能
 
